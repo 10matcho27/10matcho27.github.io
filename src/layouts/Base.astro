@@ -6,6 +6,7 @@ import Nav from '../components/Nav.astro';
 import ContactFooter from '../components/ContactFooter.astro';
 import { getCopy, pagePath } from '../i18n';
 import type { Lang, PageId } from '../i18n';
+import { personLd, publicationsLd } from '../data/structured';
 
 interface Props {
   lang: Lang;
@@ -26,6 +27,11 @@ const alternates: { lang: Lang | 'x-default'; href: string }[] = page
       { lang: 'x-default', href: new URL(pagePath('ja', page), site).href },
     ]
   : [];
+// The picture shown when a link to the site is shared: the top of the home page in this language.
+const shareImage = new URL(`/og-${lang}.jpg`, site).href;
+const structured = page === 'home' ? personLd() : page === 'publications' ? publicationsLd() : undefined;
+// "<" must not end the script element early
+const structuredJson = structured && JSON.stringify(structured).replace(/</g, '\\u003c');
 ---
 
 <!doctype html>
@@ -44,6 +50,14 @@ const alternates: { lang: Lang | 'x-default'; href: string }[] = page
     <meta property="og:title" content={meta.title} />
     {meta.description && <meta property="og:description" content={meta.description} />}
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Ryo Takamatsu" />
+    <meta property="og:locale" content={lang === 'ja' ? 'ja_JP' : 'en_US'} />
+    <meta property="og:image" content={shareImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content={shareImage} />
+    {structuredJson && <script type="application/ld+json" set:html={structuredJson} />}
     <slot name="head" />
   </head>
   <body>
