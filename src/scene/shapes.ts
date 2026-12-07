@@ -1,0 +1,192 @@
+// Pure line geometry for the background scenes. No DOM, no Three.js.
+
+export type Segment = [number, number, number, number, number, number]; // ax,ay,az,bx,by,bz
+export const SEGMENT_COUNT = 1700;
+
+export interface View {
+  tilt: number; // rotation about X
+  yaw: number; // rotation about Y
+  sway: number; // yaw oscillation amplitude
+  spin: number; // rad/s about the shape's own Z
+  scale: number;
+  ox: number;
+  oy: number;
+  alpha: number;
+}
+
+const CAMERA_DISTANCE = 3.4;
+
+export function wafer(): Segment[] {
+  const s: Segment[] = [];
+  const n = 96;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const b = ((i + 1) / n) * Math.PI * 2;
+    s.push([Math.cos(a), Math.sin(a), 0, Math.cos(b), Math.sin(b), 0]);
+  }
+  for (let k = -7; k <= 7; k++) {
+    const x = k * 0.13;
+    const h = Math.sqrt(Math.max(0, 1 - x * x)) * 0.985;
+    s.push([x, -h, 0, x, h, 0]);
+    s.push([-h, x, 0, h, x, 0]);
+  }
+  return s;
+}
+
+function rect(s: Segment[], x0: number, y0: number, x1: number, y1: number, z: number): void {
+  s.push(
+    [x0, y0, z, x1, y0, z],
+    [x1, y0, z, x1, y1, z],
+    [x1, y1, z, x0, y1, z],
+    [x0, y1, z, x0, y0, z],
+  );
+}
+
+export function chip(): Segment[] {
+  const s: Segment[] = [];
+  const E = 0.86;
+  rect(s, -E, -E, E, E, 0);
+  rect(s, -E, -E, E, E, -0.12);
+  for (const [cx, cy] of [[-E, -E], [E, -E], [E, E], [-E, E]]) s.push([cx, cy, 0, cx, cy, -0.12]);
+  for (let i = -7; i <= 7; i++) {
+    // pad ring
+    const t = i * 0.11;
+    s.push(
+      [t, E, 0, t, E + 0.07, 0],
+      [t, -E, 0, t, -E - 0.07, 0],
+      [E, t, 0, E + 0.07, t, 0],
+      [-E, t, 0, -E - 0.07, t, 0],
+    );
+  }
+  rect(s, -0.74, -0.74, -0.08, 0.02, 0); // memory macro A (hatched)
+  for (let y = -0.68; y < 0; y += 0.06) s.push([-0.7, y, 0, -0.12, y, 0]);
+  rect(s, 0.04, -0.14, 0.74, 0.74, 0); // memory macro B (hatched)
+  for (let x = 0.1; x < 0.72; x += 0.06) s.push([x, -0.1, 0, x, 0.7, 0]);
+  rect(s, 0.04, -0.74, 0.74, -0.26, 0); // logic
+  rect(s, 0.12, -0.66, 0.36, -0.34, 0);
+  rect(s, 0.44, -0.66, 0.66, -0.34, 0);
+  rect(s, -0.74, 0.14, -0.08, 0.74, 0); // analog / io
+  rect(s, -0.66, 0.22, -0.44, 0.44, 0);
+  rect(s, -0.36, 0.22, -0.16, 0.66, 0);
+  rect(s, -0.66, 0.52, -0.44, 0.66, 0);
+  return s;
+}
+
+export function cellArray(): Segment[] {
+  const s: Segment[] = [];
+  const cols = 22;
+  const rows = 12;
+  const d = 0.17;
+  const W = (cols * d) / 2;
+  const H = (rows * d) / 2;
+  const q = 0.032;
+  for (let r = 0; r <= rows; r++) {
+    const y = -H + r * d;
+    s.push([-W, y, 0, W, y, 0]);
+  }
+  for (let c = 0; c <= cols; c++) {
+    const x = -W + c * d;
+    s.push([x - 0.02, -H, 0, x - 0.02, H, 0], [x + 0.02, -H, 0, x + 0.02, H, 0]);
+  }
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = -W + (c + 0.5) * d;
+      const y = -H + (r + 0.5) * d;
+      rect(s, x - q, y - q, x + q, y + q, 0.03);
+    }
+  }
+  return s;
+}
+
+export function layers(): Segment[] {
+  const s: Segment[] = [];
+  for (let L = 0; L < 5; L++) {
+    const y = -0.62 + L * 0.31;
+    s.push(
+      [-0.85, y, -0.55, 0.85, y, -0.55],
+      [0.85, y, -0.55, 0.85, y, 0.55],
+      [0.85, y, 0.55, -0.85, y, 0.55],
+      [-0.85, y, 0.55, -0.85, y, -0.55],
+    );
+    for (let i = -4; i <= 4; i++) {
+      if (L % 2 === 0) s.push([-0.78, y, i * 0.11, 0.78, y, i * 0.11]);
+      else s.push([i * 0.17, y, -0.48, i * 0.17, y, 0.48]);
+    }
+    if (L < 4) {
+      for (let v = 0; v < 14; v++) {
+        const vx = (((v * 37 + L * 13) % 9) - 4) * 0.17;
+        const vz = (((v * 23 + L * 7) % 9) - 4) * 0.11;
+        s.push([vx, y, vz, vx, y + 0.31, vz]);
+      }
+    }
+  }
+  return s;
+}
+
+function len2(g: Segment): number {
+  const x = g[3] - g[0];
+  const y = g[4] - g[1];
+  const z = g[5] - g[2];
+  return x * x + y * y + z * z;
+}
+
+function sortKey(g: Segment): number {
+  return g[0] + g[3] + 0.35 * (g[1] + g[4]);
+}
+
+/**
+ * Bring a shape to exactly `count` segments and pack it into a Float32Array.
+ * Fewer segments: split the longest ones. More: keep every k-th in original order.
+ * Result is sorted along x + 0.35y (midpoint) so the sweep highlight travels spatially.
+ */
+export function normalise(segments: Segment[], count: number): Float32Array {
+  let s = segments.slice();
+  if (s.length > count) {
+    const n = s.length;
+    s = Array.from({ length: count }, (_, i) => s[Math.floor((i * n) / count)]);
+  }
+  while (s.length < count) {
+    const add = Math.min(count - s.length, Math.max(1, s.length >> 2));
+    s.sort((a, b) => len2(b) - len2(a));
+    for (let i = 0; i < add; i++) {
+      const g = s[i];
+      const mx = (g[0] + g[3]) / 2;
+      const my = (g[1] + g[4]) / 2;
+      const mz = (g[2] + g[5]) / 2;
+      s[i] = [g[0], g[1], g[2], mx, my, mz];
+      s.push([mx, my, mz, g[3], g[4], g[5]]);
+    }
+  }
+  s.sort((a, b) => sortKey(a) - sortKey(b));
+  const f = new Float32Array(count * 6);
+  for (let k = 0; k < count; k++) f.set(s[k], k * 6);
+  return f;
+}
+
+export const SCENES: { name: 'wafer' | 'chip' | 'cellArray' | 'layers'; build: () => Segment[]; view: View }[] = [
+  { name: 'wafer', build: wafer, view: { tilt: -1.08, yaw: 0.0, sway: 0.06, spin: 0.1, scale: 1.0, ox: 0, oy: 0.15, alpha: 0.6 } },
+  { name: 'chip', build: chip, view: { tilt: -0.7, yaw: -0.5, sway: 0.1, spin: 0, scale: 0.92, ox: 0.2, oy: 0.02, alpha: 0.95 } },
+  { name: 'cellArray', build: cellArray, view: { tilt: -0.55, yaw: 0.0, sway: 0.05, spin: 0, scale: 1.25, ox: 0, oy: 0.1, alpha: 0.36 } },
+  { name: 'layers', build: layers, view: { tilt: 0.42, yaw: 0.65, sway: 0.16, spin: 0, scale: 0.95, ox: -0.2, oy: 0.0, alpha: 0.95 } },
+];
+
+/**
+ * Own-axis spin, X tilt (view.tilt), Y yaw, then perspective (camera distance 3.4).
+ * Returns [x, y, depth] where x/y are in unit space (y up), before pixel scaling.
+ */
+export function project(x: number, y: number, z: number, view: View, spin: number, yaw: number): [number, number, number] {
+  const cs = Math.cos(spin);
+  const ss = Math.sin(spin);
+  const ct = Math.cos(view.tilt);
+  const st = Math.sin(view.tilt);
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const x1 = x * cs - y * ss;
+  const y1 = x * ss + y * cs;
+  const y2 = y1 * ct - z * st;
+  const z2 = y1 * st + z * ct;
+  const x3 = x1 * cy + z2 * sy;
+  const z3 = -x1 * sy + z2 * cy;
+  const p = CAMERA_DISTANCE / (CAMERA_DISTANCE - z3);
+  return [x3 * p, y2 * p, z3];
+}

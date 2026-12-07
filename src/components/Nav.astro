@@ -1,0 +1,64 @@
+---
+import { getCopy, pagePath } from '../i18n';
+import type { Lang, PageId } from '../i18n';
+
+interface Props {
+  lang: Lang;
+  page?: PageId;
+}
+
+const { lang, page } = Astro.props;
+const copy = getCopy(lang);
+const navLabel = lang === 'ja' ? 'メイン' : 'Main';
+const menuLabel = lang === 'ja' ? 'メニュー' : 'Menu';
+const homeLabel = lang === 'ja' ? 'ホーム' : 'Home';
+const items = [
+  { id: 'publications', label: copy.nav.publications, href: pagePath(lang, 'publications') },
+  { id: 'experience', label: copy.nav.experience, href: pagePath(lang, 'experience') },
+  { id: 'projects', label: copy.nav.projects, href: pagePath(lang, 'projects') },
+  { id: 'contact', label: copy.nav.contact, href: '#contact' },
+];
+const switcher: { lang: Lang; label: string }[] = [
+  { lang: 'ja', label: '日本語' },
+  { lang: 'en', label: 'English' },
+];
+---
+
+<nav class="nav" aria-label={navLabel}>
+  <a class="brand" href={pagePath(lang, 'home')} aria-label={homeLabel} aria-current={page === 'home' ? 'page' : undefined}>
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3.5 11.2 12 4l8.5 7.2" />
+      <path d="M6 9.6V20h12V9.6" />
+      <path d="M10 20v-5.5h4V20" />
+    </svg>
+  </a>
+  <input type="checkbox" id="nav-toggle" class="nav-toggle" />
+  <label for="nav-toggle" class="menu-btn">
+    <span class="bars" aria-hidden="true"></span>
+    <span class="sr-only">{menuLabel}</span>
+  </label>
+  <div class="links">
+    {
+      items.map((item) => (
+        <a class="nav-link" href={item.href} aria-current={item.id === page ? 'page' : undefined}>
+          {item.label}
+        </a>
+      ))
+    }
+    <span class="lang">
+      {
+        switcher.map((s) => (
+          <a
+            class="lang-link"
+            href={pagePath(s.lang, page ?? 'home')}
+            hreflang={s.lang}
+            lang={s.lang}
+            aria-current={s.lang === lang ? 'true' : undefined}
+          >
+            {s.label}
+          </a>
+        ))
+      }
+    </span>
+  </div>
+</nav>

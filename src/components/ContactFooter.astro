@@ -1,0 +1,18 @@
+---
+import TextLinks from './TextLinks.astro';
+import { getCopy } from '../i18n';
+import type { Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const copy = getCopy(Astro.props.lang);
+---
+
+<footer class="foot" id="contact">
+  <div class="wrap">
+    <div><h2>{copy.contact.title}</h2><span>{copy.contact.note}</span></div>
+    <TextLinks />
+  </div>
+</footer>

@@ -1,0 +1,79 @@
+---
+import Base from '../../layouts/Base.astro';
+import { getCopy } from '../../i18n';
+import type { Lang } from '../../i18n';
+import PubAuthors from '../PubAuthors.astro';
+import PubFoot from '../PubFoot.astro';
+import { publications } from '../../data/publications';
+import type { Publication } from '../../data/publications';
+import { links } from '../../data/links';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const copy = getCopy(lang);
+const [lead, ...others] = publications;
+// copy.awards: [0] Dean's Award, [1] Best Student Poster Award (see i18n files)
+const researchAwards = copy.awards.slice(0, 2);
+const roleOf = (p: Publication) => (p.first ? copy.role.first : copy.role.co);
+---
+
+<Base lang={lang} page="publications">
+  <div class="page">
+    <div class="wrap">
+      <h1>{copy.nav.publications}</h1>
+
+      {
+        [lead].map((p) => (
+          <article class="pub pub-lead" data-pub={p.id}>
+            <p class="pub-meta">
+              <span class="venue">{p.venue}</span>
+              {p.place && <span class="place">{p.place}</span>}
+              <span class="year">{p.year}</span>
+            </p>
+            <h2 class="pub-title">
+              {p.highlight && <span class="tag">HIGHLIGHT</span>}
+              {p.title}
+            </h2>
+            {copy.pubSummary[p.id] && <p class="pub-summary" lang={lang === 'ja' ? 'en' : undefined}>{copy.pubSummary[p.id]}</p>}
+            <PubAuthors authors={p.authors} />
+            <PubFoot role={roleOf(p)} doi={p.doi} />
+          </article>
+        ))
+      }
+
+      <div class="pub-list">
+        {
+          others.map((p) => (
+            <article class="row pub" data-pub={p.id}>
+              <div class="k year">{p.year}</div>
+              <div class="v">
+                <h2 class="pub-title">{p.title}</h2>
+                <p class="pub-meta">
+                  <span class="venue">{p.venue}</span>
+                  {p.place && <span class="place">{p.place}</span>}
+                </p>
+                <PubAuthors authors={p.authors} />
+                <PubFoot role={roleOf(p)} doi={p.doi} />
+              </div>
+            </article>
+          ))
+        }
+      </div>
+
+      <section class="after">
+        <p class="patents">{copy.patents}</p>
+        <h2 class="sub">{copy.awardsTitle}</h2>
+        <ul class="plain awards">
+          {researchAwards.map((a) => <li>{a}</li>)}
+        </ul>
+        <div class="tlinks pub-ids">
+          <a href={links.ieee} target="_blank" rel="noopener noreferrer">IEEE Xplore ↗</a>
+          <a href={links.orcid} target="_blank" rel="noopener noreferrer">ORCID ↗</a>
+        </div>
+      </section>
+    </div>
+  </div>
+</Base>

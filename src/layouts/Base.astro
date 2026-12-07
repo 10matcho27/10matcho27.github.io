@@ -1,0 +1,56 @@
+---
+import '@fontsource-variable/inter';
+import '@fontsource-variable/noto-sans-jp';
+import '../styles/global.css';
+import Nav from '../components/Nav.astro';
+import ContactFooter from '../components/ContactFooter.astro';
+import { getCopy, pagePath } from '../i18n';
+import type { Lang, PageId } from '../i18n';
+
+interface Props {
+  lang: Lang;
+  // Omitted on pages that are not part of the ja/en page set (the 404 page): no nav highlight,
+  // no canonical or alternate links, and the title comes from the title prop.
+  page?: PageId;
+  title?: string;
+}
+
+const { lang, page, title } = Astro.props;
+const meta = page ? getCopy(lang).meta[page] : { title: title ?? 'Ryo Takamatsu', description: undefined };
+const site = Astro.site!;
+const canonical = page ? new URL(pagePath(lang, page), site).href : undefined;
+const alternates: { lang: Lang | 'x-default'; href: string }[] = page
+  ? [
+      { lang: 'ja', href: new URL(pagePath('ja', page), site).href },
+      { lang: 'en', href: new URL(pagePath('en', page), site).href },
+      { lang: 'x-default', href: new URL(pagePath('ja', page), site).href },
+    ]
+  : [];
+---
+
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
+    <title>{meta.title}</title>
+    {meta.description && <meta name="description" content={meta.description} />}
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    {canonical && <link rel="canonical" href={canonical} />}
+    {alternates.map((a) => <link rel="alternate" hreflang={a.lang} href={a.href} />)}
+    {canonical && <meta property="og:url" content={canonical} />}
+    <meta property="og:title" content={meta.title} />
+    {meta.description && <meta property="og:description" content={meta.description} />}
+    <meta property="og:type" content="website" />
+    <slot name="head" />
+  </head>
+  <body>
+    <Nav lang={lang} page={page} />
+    <main>
+      <slot />
+    </main>
+    <ContactFooter lang={lang} />
+  </body>
+</html>

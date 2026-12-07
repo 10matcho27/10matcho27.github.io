@@ -1,0 +1,19 @@
+---
+interface Props {
+  authors: string[];
+}
+
+const { authors } = Astro.props;
+const OWNER = 'Ryo Takamatsu';
+---
+
+<p class="pub-authors">
+  {
+    authors.map((a, i) => (
+      <>
+        {i > 0 && ', '}
+        {a === OWNER ? <strong>{a}</strong> : a}
+      </>
+    ))
+  }
+</p>

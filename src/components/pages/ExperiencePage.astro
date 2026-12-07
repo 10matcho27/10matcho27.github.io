@@ -1,0 +1,70 @@
+---
+import Base from '../../layouts/Base.astro';
+import { getCopy } from '../../i18n';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const copy = getCopy(lang);
+const ex = copy.experience;
+---
+
+<Base lang={lang} page="experience">
+  <div class="page">
+    <div class="wrap">
+      <h1>{copy.nav.experience}</h1>
+
+      <section class="block" data-section="jobs">
+        <h2 class="sub">{ex.jobsTitle}</h2>
+        {
+          ex.jobs.map((r) => (
+            <div class="row">
+              <div class="k">{r.period}</div>
+              <div class="v">
+                <b>{r.title}</b>
+                <span>{r.detail}</span>
+              </div>
+            </div>
+          ))
+        }
+      </section>
+
+      <section class="block" data-section="education">
+        <h2 class="sub">{ex.educationTitle}</h2>
+        {
+          ex.education.map((r) => (
+            <div class="row">
+              <div class="k">{r.period}</div>
+              <div class="v">
+                <b>{r.title}</b>
+                <span>{r.detail}</span>
+              </div>
+            </div>
+          ))
+        }
+      </section>
+
+      <section class="block" data-section="awards">
+        <h2 class="sub">{copy.awardsTitle}</h2>
+        <ul class="plain awards">
+          {copy.awards.map((a) => <li>{a}</li>)}
+        </ul>
+      </section>
+
+      <section class="block" data-section="skills">
+        <h2 class="sub">{ex.skillsTitle}</h2>
+        <ul class="plain inline">
+          {ex.skills.map((s) => <li>{s}</li>)}
+        </ul>
+      </section>
+
+      <section class="block" data-section="languages">
+        <h2 class="sub">{ex.languagesTitle}</h2>
+        <p class="plain-line">{ex.languages}</p>
+      </section>
+    </div>
+  </div>
+</Base>

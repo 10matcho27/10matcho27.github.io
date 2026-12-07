@@ -1,0 +1,53 @@
+---
+import Base from '../../layouts/Base.astro';
+import { getCopy } from '../../i18n';
+import type { Lang, ProjectId } from '../../i18n';
+import { projects } from '../../data/projects';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const copy = getCopy(lang);
+
+// real pixel sizes of public/projects/*.jpg
+const sizes: Record<ProjectId, { width: number; height: number }> = {
+  shugo: { width: 960, height: 540 },
+  'shiba-biyori': { width: 960, height: 476 },
+  netbloom: { width: 960, height: 540 },
+  'mx4-halo': { width: 960, height: 678 },
+};
+---
+
+<Base lang={lang} page="projects">
+  <div class="page">
+    <div class="wrap">
+      <h1>{copy.nav.projects}</h1>
+
+      <div class="proj-grid">
+        {
+          projects.map((p) => (
+            <article class="proj" data-project={p.id}>
+              <img
+                src={p.image}
+                alt={p.name}
+                width={sizes[p.id].width}
+                height={sizes[p.id].height}
+                loading="lazy"
+                decoding="async"
+              />
+              <h2 class="proj-name">{p.name}</h2>
+              <p class="proj-desc">{copy.projects[p.id]}</p>
+              {p.url && (
+                <a class="proj-link" href={p.url} target="_blank" rel="noopener noreferrer">
+                  {new URL(p.url).host} ↗
+                </a>
+              )}
+            </article>
+          ))
+        }
+      </div>
+    </div>
+  </div>
+</Base>

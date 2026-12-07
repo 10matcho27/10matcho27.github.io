@@ -1,0 +1,555 @@
+---
+import PubFoot from './PubFoot.astro';
+import TextLinks from './TextLinks.astro';
+import { publications } from '../data/publications';
+import { getCopy, pagePath } from '../i18n';
+import type { Lang, PubId } from '../i18n';
+import { SCENES, normalise } from '../scene/shapes';
+import { stillSvg } from '../scene/still';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const copy = getCopy(lang);
+const { home } = copy;
+
+// Short venue names for the publication row in the last scene.
+const pubLabels: Record<PubId, string> = {
+  vlsi2026: 'VLSI 2026',
+  icce2024: 'ICCE 2024',
+  lsens2023: 'Sensors Letters 2023',
+  sensors2022: 'IEEE Sensors 2022',
+  eucap2022: 'EuCAP 2022',
+};
+const roleOf = (p: (typeof publications)[number]) => {
+  const role = p.first ? copy.role.first : copy.role.co;
+  return p.id === 'icce2024' ? `${role} · Best Student Poster Award` : role;
+};
+const arrows = lang === 'ja' ? { prev: '前の論文', next: '次の論文' } : { prev: 'Previous publication', next: 'Next publication' };
+
+// Build-time line drawings, shown instead of the WebGL canvas (reduced motion, no WebGL, script error).
+const stills = SCENES.map((scene) =>
+  stillSvg(normalise(scene.build(), 420), scene.view, { w: 1600, h: 1000 }, '#64d2ff'),
+);
+---
+
+<div class="scroll-story">
+  <canvas id="scene-canvas" aria-hidden="true"></canvas>
+
+  <section class="scene" data-scene="0">
+    <div class="scene-still" data-scene="0" aria-hidden="true" set:html={stills[0]}></div>
+    <div class="pin center">
+      <div class="box">
+        <p class="eyebrow">{home.eyebrow}</p>
+        <h1>Ryo Takamatsu</h1>
+        <p class="lead">{home.lead}</p>
+        <ul class="facts">
+          {home.facts.map((fact) => <li>{fact}</li>)}
+        </ul>
+        <TextLinks />
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-scene="1">
+    <div class="scene-still" data-scene="1" aria-hidden="true" set:html={stills[1]}></div>
+    <div class="pin left">
+      <div class="box">
+        <h2>
+          <span class="fixed-lines">
+            {home.work.title.map((line, i) => <Fragment>{i > 0 && <br />}{line}</Fragment>)}
+          </span>
+        </h2>
+        <p class="lead">
+          <span class="fixed-lines">
+            {home.work.lead.map((line, i) => <Fragment>{i > 0 && <br />}{line}</Fragment>)}
+          </span>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-scene="2">
+    <div class="scene-still" data-scene="2" aria-hidden="true" set:html={stills[2]}></div>
+    <div class="pin center">
+      <div class="box">
+        <p class="eyebrow">{home.paper.eyebrow}</p>
+        <div class="stats">
+          <div class="n">2<span>nm</span></div>
+          <div class="n">37.4<span>Mbit/mm²</span></div>
+          <div class="n">2.28<span>pJ/access</span></div>
+        </div>
+        <p class="lead">{home.paper.lead}</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-scene="3">
+    <div class="scene-still" data-scene="3" aria-hidden="true" set:html={stills[3]}></div>
+    <div class="pin right pubs-pin">
+      <div class="box pubs-box">
+        <h2>
+          <span class="fixed-lines">
+            {home.research.title.map((line, i) => <Fragment>{i > 0 && <br />}{line}</Fragment>)}
+          </span>
+        </h2>
+        <p class="lead">
+          <span class="fixed-lines">
+            {home.research.lead.map((line, i) => <Fragment>{i > 0 && <br />}{line}</Fragment>)}
+          </span>
+        </p>
+        <!-- The publications as a row that scrolls sideways, one large card at a time. It is plain
+             HTML; the script below adds the arrow buttons, the position and dragging with a mouse. -->
+        <div class="pubs" data-pubs>
+          <div class="pubs-view" data-pubs-view role="region" aria-label={copy.nav.publications} tabindex="0">
+            <ul class="pubs-row">
+              {
+                publications.map((p) => (
+                  <li class="pub">
+                    <p class="pub-venue">
+                      {pubLabels[p.id]}
+                      {p.highlight && <span class="pub-mark">HIGHLIGHT</span>}
+                    </p>
+                    <h3 class="pub-name">{p.title}</h3>
+                    <div class="pub-end">
+                      <PubFoot role={roleOf(p)} doi={p.doi} />
+                    </div>
+                  </li>
+                ))
+              }
+            </ul>
+          </div>
+          <div class="pubs-bar">
+            <a class="more" href={pagePath(lang, 'publications')}>{home.more}</a>
+            <div class="pubs-nav" data-pubs-nav hidden>
+              <span class="pubs-count" data-pubs-count aria-live="polite">1 / {publications.length}</span>
+              <button type="button" data-pubs-prev aria-label={arrows.prev} aria-disabled="true">←</button>
+              <button type="button" data-pubs-next aria-label={arrows.next} aria-disabled="false">→</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<style>
+  /* The still sits behind its scene's text and never takes input. */
+  .scroll-story .scene-still {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  /* Still mode: set by the scene script (no WebGL, error) or by the reduced-motion preference. */
+  .scroll-story.is-still .scene-still {
+    display: block;
+  }
+  .scroll-story.is-still #scene-canvas {
+    display: none;
+  }
+  /* The canvas stays dark while the scene is being built, then fades in on its first frame. */
+  .scroll-story #scene-canvas {
+    opacity: 0;
+    transition: opacity 0.9s ease;
+  }
+  .scroll-story.is-live #scene-canvas {
+    opacity: 1;
+  }
+  /* Narrow screens centre the text, so the chip (1) and layers (3) stills, drawn beside the text for
+     desktop, would cross it: dim them, pull them to the centre and move them clear of the text block
+     (below it for the chip, above it for the layers; see the end of this sheet).
+     overflow: clip (not hidden) keeps the shifted drawing from widening the page without breaking sticky. */
+  @media (max-width: 860px) {
+    .scroll-story .scene-still[data-scene='1'],
+    .scroll-story .scene-still[data-scene='3'] {
+      opacity: 0.45;
+      overflow: clip;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .scroll-story .scene-still {
+      display: block;
+    }
+    .scroll-story #scene-canvas {
+      display: none;
+    }
+  }
+
+  /* ---------- last scene: publications in a row that scrolls sideways ---------- */
+  /* The heading sits on top, the row of large cards under it across the whole screen. The 3D subject
+     takes the room that is left (beside the heading on wide screens, above it on narrow ones); the
+     scene script measures this layout and frames it there. */
+  .pubs-pin {
+    /* the pin's own side padding: the row runs through it to both edges of the screen */
+    --edge: max(22px, 8vw);
+    justify-content: flex-end;
+    padding-bottom: max(24px, 5vh);
+  }
+  .pin.right > .pubs-box {
+    width: 100%;
+    max-width: none;
+  }
+  .pubs-box h2 {
+    margin-bottom: clamp(8px, 1.6vh, 16px);
+  }
+  .pubs-box .lead {
+    margin-top: 0;
+  }
+  .pubs {
+    margin-top: clamp(16px, 3.4vh, 34px);
+    text-align: left;
+  }
+  .pubs-view {
+    /* a scroller clips on every side: this much room keeps the focus rings of the links whole */
+    --ring: 6px;
+    margin: calc(-1 * var(--ring)) calc(-1 * var(--edge));
+    padding: var(--ring) 0;
+    scroll-padding-left: var(--edge);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .pubs-view::-webkit-scrollbar {
+    display: none;
+  }
+  .pubs-view:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+  .pubs-row {
+    display: flex;
+    gap: clamp(12px, 1.6vw, 22px);
+    width: max-content;
+    margin: 0;
+    padding: 0 var(--edge);
+    list-style: none;
+  }
+  /* One publication is a large panel: about two thirds of the text width, so the next one shows. */
+  .pub {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: calc((100vw - 2 * var(--edge)) * 0.66);
+    padding: clamp(22px, 2.5vw, 34px) clamp(22px, 2.7vw, 38px) clamp(18px, 2.1vw, 28px);
+    border-top: 1px solid color-mix(in srgb, var(--fg) 26%, transparent);
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+  /* With the script running, the cards beside the current one step back: a fainter panel and rule
+     and a greyer title. They are still live cards, so their text stays well readable (the small
+     text is not dimmed at all). */
+  .pubs.is-enhanced .pub,
+  .pubs.is-enhanced .pub-name {
+    transition:
+      color 0.35s ease,
+      background-color 0.35s ease,
+      border-color 0.35s ease;
+  }
+  .pubs.is-enhanced .pub.is-current {
+    border-top-color: color-mix(in srgb, var(--fg) 46%, transparent);
+    background-color: color-mix(in srgb, var(--fg) 7.5%, transparent);
+  }
+  .pubs.is-enhanced .pub:not(.is-current) {
+    border-top-color: color-mix(in srgb, var(--fg) 11%, transparent);
+    background-color: color-mix(in srgb, var(--fg) 2.5%, transparent);
+  }
+  .pubs.is-enhanced .pub:not(.is-current) .pub-name {
+    color: color-mix(in srgb, var(--fg) 60%, var(--bg));
+  }
+  .pub-venue {
+    margin: 0;
+    color: var(--dim);
+    font-size: 15px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .pub-mark {
+    margin-left: 12px;
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+  }
+  .pub-name {
+    margin: clamp(10px, 1.6vh, 16px) 0 0;
+    /* large, and a little smaller in a low window so that the card keeps its place under the heading */
+    font-size: clamp(19px, min(2.3vw, 4vh), 32px);
+    font-weight: 600;
+    line-height: 1.26;
+    letter-spacing: -0.017em;
+    overflow-wrap: break-word;
+    text-wrap: pretty;
+  }
+  .pub-end {
+    margin-top: auto;
+    padding-top: clamp(8px, 1.6vh, 18px);
+  }
+  .pubs-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 44px;
+    margin-top: 8px;
+  }
+  .pubs-nav {
+    display: flex;
+    align-items: center;
+    margin-right: -12px;
+  }
+  .pubs-nav[hidden] {
+    display: none;
+  }
+  .pubs-count {
+    margin-right: 10px;
+    color: var(--dim);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .pubs-nav button {
+    appearance: none;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--fg);
+    font: inherit;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .pubs-nav button:hover:not([aria-disabled='true']) {
+    color: var(--accent);
+  }
+  /* at an end of the row: aria-disabled, not disabled, so the button keeps the keyboard focus */
+  .pubs-nav button[aria-disabled='true'] {
+    color: var(--dim);
+    opacity: 0.4;
+    cursor: default;
+  }
+  /* dragging with a mouse (set by the script) */
+  @media (hover: hover) and (pointer: fine) {
+    .pubs-view {
+      cursor: grab;
+    }
+  }
+  .pubs-view.is-free {
+    scroll-snap-type: none;
+  }
+  .pubs-view.is-dragging {
+    cursor: grabbing;
+    user-select: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pubs.is-enhanced .pub,
+    .pubs.is-enhanced .pub-name {
+      transition: none;
+    }
+  }
+  @media (max-width: 860px) {
+    /* one card takes most of the screen's width; the next one shows at the edge */
+    .pub {
+      width: 83vw;
+      padding: 20px 20px 16px;
+    }
+    .pubs-row {
+      gap: 12px;
+    }
+  }
+  /* A window too short for the heading and the row together: the last scene grows and scrolls
+     like plain content instead of staying pinned. While the text still fits, nothing changes. */
+  @media (max-height: 600px), (max-height: 700px) and (min-width: 861px) {
+    .scene:has(> .pubs-pin) {
+      height: auto;
+      min-height: 130vh;
+    }
+    .pubs-pin.pin {
+      height: auto;
+      min-height: 100vh;
+      padding-top: calc(var(--nav-h) + 20px);
+    }
+  }
+</style>
+
+<style is:global>
+  /* The SVG comes from set:html, so it carries no scope attribute. It stays pinned like the text. */
+  .scene-still > svg {
+    position: sticky;
+    top: 0;
+    display: block;
+    width: 100%;
+    height: 100vh;
+  }
+  /* Undo the desktop ox (±0.2 of the drawing width) and lower the chip's drawing (same 0.16 as narrowSideDrop). */
+  @media (max-width: 860px) {
+    .scene-still[data-scene='1'] > svg {
+      transform: translate(-20%, 16vh);
+    }
+    /* the last scene's text takes the lower part of the screen, so its drawing goes up */
+    .scene-still[data-scene='3'] > svg {
+      transform: translate(20%, -20vh) scale(0.8);
+    }
+    .scroll-story .scene-still[data-scene='3'] {
+      mask-image: linear-gradient(180deg, #000 30%, transparent 44%);
+    }
+  }
+  @media (min-width: 861px) {
+    /* and on a wide screen it goes to the upper right, beside the heading and clear of the row */
+    .scene-still[data-scene='3'] > svg {
+      transform: translate(46%, -22vh) scale(0.66);
+    }
+    .scroll-story .scene-still[data-scene='3'] {
+      overflow: clip;
+      mask-image: linear-gradient(180deg, #000 30%, transparent 45%);
+    }
+  }
+</style>
+
+<script>
+  import { initScrollStory } from '../scene/main';
+
+  const root = document.querySelector<HTMLElement>('.scroll-story');
+  if (root) initScrollStory(root).catch(() => root.classList.add('is-still'));
+</script>
+
+<script>
+  // The publication row scrolls natively (touch, trackpad, shift + wheel), one card per step. This
+  // adds the two arrow buttons, the position ("2 / 5"), the arrow keys, dragging with a mouse, and
+  // it lets the cards beside the current one step back.
+  function initPubs(root: HTMLElement): void {
+    const view = root.querySelector<HTMLElement>('[data-pubs-view]');
+    const nav = root.querySelector<HTMLElement>('[data-pubs-nav]');
+    const prev = root.querySelector<HTMLButtonElement>('[data-pubs-prev]');
+    const next = root.querySelector<HTMLButtonElement>('[data-pubs-next]');
+    const count = root.querySelector<HTMLElement>('[data-pubs-count]');
+    const cards = Array.from(root.querySelectorAll<HTMLElement>('.pub'));
+    if (!view || !nav || !prev || !next || cards.length === 0) return;
+
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const behavior = (): ScrollBehavior => (calm.matches ? 'instant' : 'smooth');
+    const end = () => Math.max(0, view.scrollWidth - view.clientWidth);
+    // Where the row rests for each card: with the card at the start of the row, or as far as the
+    // row goes.
+    const stops = () => cards.map((card) => Math.min(end(), card.offsetLeft - cards[0].offsetLeft));
+    const nearest = () => {
+      const x = view.scrollLeft;
+      if (x >= end() - 1) return cards.length - 1;
+      return stops().reduce((best, stop, i, all) => (Math.abs(stop - x) < Math.abs(all[best] - x) ? i : best), 0);
+    };
+
+    // The card an arrow or a key has asked for, while the row is still on its way there.
+    let goal: number | null = null;
+    let giveUp = 0;
+    let shown = -1;
+    const update = () => {
+      if (goal !== null && Math.abs(stops()[goal] - view.scrollLeft) < 2) goal = null;
+      const current = goal ?? nearest();
+      // only on a change: the position is a live region, and writing it again would have it read again
+      if (current === shown) return;
+      shown = current;
+      cards.forEach((card, i) => card.classList.toggle('is-current', i === current));
+      if (count) count.textContent = `${current + 1} / ${cards.length}`;
+      prev.setAttribute('aria-disabled', String(current <= 0));
+      next.setAttribute('aria-disabled', String(current >= cards.length - 1));
+    };
+    const show = (index: number) => {
+      goal = Math.min(cards.length - 1, Math.max(0, index));
+      view.scrollTo({ left: stops()[goal], behavior: behavior() });
+      update();
+      // should the row never get there (the window changed size on the way), say where it is
+      window.clearTimeout(giveUp);
+      giveUp = window.setTimeout(() => {
+        goal = null;
+        update();
+      }, 1500);
+    };
+    const step = (dir: 1 | -1) => show((goal ?? nearest()) + dir);
+    prev.addEventListener('click', () => step(-1));
+    next.addEventListener('click', () => step(1));
+    view.addEventListener('keydown', (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.target !== view) {
+        // On a link inside a card the keys are not the row's. The browser itself would slide the
+        // row to the next card on a sideways arrow and leave the focus on a link that is no longer
+        // on the screen, so that one move is held back; Tab turns the row (see `focusin` below).
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') event.preventDefault();
+        return;
+      }
+      const index = { ArrowLeft: (goal ?? nearest()) - 1, ArrowRight: (goal ?? nearest()) + 1, Home: 0, End: cards.length - 1 }[event.key];
+      if (index === undefined) return;
+      event.preventDefault();
+      show(index);
+    });
+    // The keyboard focus moving into another card (Tab from one DOI link to the next) turns the row
+    // to that card. A click focuses its link too, and must not move the card away under the pointer.
+    view.addEventListener('focusin', (event) => {
+      const target = event.target as HTMLElement;
+      const index = cards.findIndex((card) => card.contains(target));
+      if (index < 0 || index === (goal ?? nearest()) || !target.matches(':focus-visible')) return;
+      show(index);
+    });
+    // a hand on the row takes over from an arrow's unfinished move
+    for (const type of ['wheel', 'touchstart', 'pointerdown'] as const) {
+      view.addEventListener(type, () => { goal = null; }, { passive: true });
+    }
+    view.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    nav.hidden = false;
+    root.classList.add('is-enhanced');
+    update();
+
+    // Dragging with a mouse. Snapping is off while the row follows the pointer, and comes back once
+    // the row has settled on the nearest card.
+    let drag: { id: number; x: number; left: number; from: number; moved: boolean } | null = null;
+    let settle = 0;
+    view.addEventListener('pointerdown', (event) => {
+      if (event.pointerType !== 'mouse' || event.button !== 0) return;
+      drag = { id: event.pointerId, x: event.clientX, left: view.scrollLeft, from: nearest(), moved: false };
+    });
+    view.addEventListener('pointermove', (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      if (!(event.buttons & 1)) {
+        // the button came up somewhere else before any dragging began
+        if (!drag.moved) drag = null;
+        return;
+      }
+      const dx = event.clientX - drag.x;
+      if (!drag.moved) {
+        if (Math.abs(dx) < 5) return;
+        drag.moved = true;
+        window.clearTimeout(settle);
+        view.classList.add('is-free', 'is-dragging');
+        window.getSelection()?.removeAllRanges();
+        view.setPointerCapture(event.pointerId);
+      }
+      view.scrollLeft = drag.left - dx;
+    });
+    const release = (event: PointerEvent) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const start = drag;
+      drag = null;
+      if (!start.moved) return;
+      view.classList.remove('is-dragging');
+      // a short pull is enough to turn to the next card; a long one lands on the card it reached
+      const pulled = view.scrollLeft - start.left;
+      const near = nearest();
+      const index = near !== start.from || Math.abs(pulled) < 60 ? near : start.from + Math.sign(pulled);
+      show(index);
+      settle = window.setTimeout(() => view.classList.remove('is-free'), calm.matches ? 0 : 500);
+    };
+    view.addEventListener('pointerup', release);
+    view.addEventListener('pointercancel', release);
+    // the browser's own drag of a link or of selected text would take the gesture away
+    view.addEventListener('dragstart', (event) => event.preventDefault());
+  }
+
+  const pubs = document.querySelector<HTMLElement>('[data-pubs]');
+  if (pubs) initPubs(pubs);
+</script>

@@ -1,0 +1,60 @@
+---
+import { getCopy, pagePath } from '../i18n';
+import type { Lang } from '../i18n';
+import { projects } from '../data/projects';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const copy = getCopy(lang);
+
+const jobs = copy.experience.jobs.slice(0, 1);
+const education = copy.experience.education.slice(0, 2);
+const experienceRows = [...jobs, ...education];
+---
+
+<section class="detail" id="summary">
+  <div class="wrap">
+    <div data-summary="experience">
+      <div class="hd">
+        <h2>{copy.nav.experience}</h2>
+        <a class="more" href={pagePath(lang, 'experience')}>{copy.home.more}</a>
+      </div>
+      {
+        experienceRows.map((row) => (
+          <div class="row">
+            <div class="k">{row.period}</div>
+            <div class="v">
+              <b>{row.title}</b>
+              <span>{row.detail}</span>
+            </div>
+          </div>
+        ))
+      }
+    </div>
+
+    <div class="gap"></div>
+
+    <div data-summary="projects">
+      <div class="hd">
+        <h2>{copy.nav.projects}</h2>
+        <a class="more" href={pagePath(lang, 'projects')}>{copy.home.more}</a>
+      </div>
+      <div class="cards">
+        {
+          projects.map((p) => (
+            <div class="card">
+              <div class="ph">
+                <img src={p.image} alt="" loading="lazy" decoding="async" />
+              </div>
+              <b>{p.name}</b>
+              <span>{copy.projects[p.id]}</span>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  </div>
+</section>

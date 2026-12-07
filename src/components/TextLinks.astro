@@ -1,0 +1,13 @@
+---
+import { links } from '../data/links';
+
+const items = [
+  { label: 'LinkedIn ↗', href: links.linkedin },
+  { label: 'IEEE Xplore ↗', href: links.ieee },
+  { label: 'GitHub ↗', href: links.github },
+];
+---
+
+<div class="tlinks">
+  {items.map((item) => <a href={item.href} target="_blank" rel="noopener noreferrer">{item.label}</a>)}
+</div>

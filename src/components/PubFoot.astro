@@ -1,0 +1,13 @@
+---
+interface Props {
+  role: string;
+  doi: string;
+}
+
+const { role, doi } = Astro.props;
+---
+
+<p class="pub-foot">
+  <span class="role">{role}</span>
+  <a class="doi" href={`https://doi.org/${doi}`} target="_blank" rel="noopener noreferrer">DOI ↗</a>
+</p>

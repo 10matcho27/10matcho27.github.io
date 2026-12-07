@@ -1,0 +1,17 @@
+---
+import Base from '../../layouts/Base.astro';
+import ScrollStory from '../ScrollStory.astro';
+import HomeSummary from '../HomeSummary.astro';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+---
+
+<Base lang={lang} page="home">
+  <ScrollStory lang={lang} />
+  <HomeSummary lang={lang} />
+</Base>
