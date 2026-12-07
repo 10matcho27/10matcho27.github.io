@@ -29,7 +29,8 @@ const roleOf = (p: (typeof publications)[number]) => {
 };
 const arrows = lang === 'ja' ? { prev: '前の論文', next: '次の論文' } : { prev: 'Previous publication', next: 'Next publication' };
 
-// Build-time line drawings, shown instead of the WebGL canvas (reduced motion, no WebGL, script error).
+// Build-time line drawings, shown instead of the canvas with reduced motion, without scripts, or when
+// neither the 3D scene nor the lite one (frames taken of it) can be shown.
 const stills = SCENES.map((scene) =>
   stillSvg(normalise(scene.build(), 420), scene.view, { w: 1600, h: 1000 }, '#64d2ff'),
 );
@@ -142,7 +143,7 @@ const stills = SCENES.map((scene) =>
     inset: 0;
     pointer-events: none;
   }
-  /* Still mode: set by the scene script (no WebGL, error) or by the reduced-motion preference. */
+  /* Still mode: set by the scene script (nothing else can be shown) or by the reduced-motion preference. */
   .scroll-story.is-still .scene-still {
     display: block;
   }
@@ -379,6 +380,47 @@ const stills = SCENES.map((scene) =>
 </style>
 
 <style is:global>
+  /* The lite scene is put in by the scene script (see scene/lite.ts), so it carries no scope
+     attribute. It lies right over the 3D canvas and fades in once its first frame is drawn. The
+     canvas holds a frame at the frame's own size and the script's transform fits it to the
+     viewport; the shade behind the text is a second, small canvas stretched over it. */
+  #scene-lite-view {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.7s ease;
+  }
+  #scene-lite {
+    position: absolute;
+    left: 0;
+    top: 0;
+    display: block;
+    transform-origin: 0 0;
+    will-change: transform;
+  }
+  #scene-lite-shade {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .scroll-story.is-lite #scene-lite-view {
+    opacity: 1;
+  }
+  .scroll-story.is-still #scene-lite-view {
+    display: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #scene-lite-view {
+      display: none;
+    }
+  }
   /* The SVG comes from set:html, so it carries no scope attribute. It stays pinned like the text. */
   .scene-still > svg {
     position: sticky;

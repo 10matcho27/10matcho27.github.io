@@ -9,7 +9,7 @@ import { studioEnvironment, studioUniforms } from './env';
 import { glowUniforms } from './glow';
 import { buildWorld, type Detail } from './objects';
 import { GradePass, backdrop, gradeUniforms, shadeOverlay } from './post';
-import { NARROW, NARROW_FOV, WIDE, WIDE_FOV, blankPose, distanceScale, idleTurn, lerp, links, mixPose, shortness, type Pose } from './stage';
+import { NARROW, NARROW_FOV, NARROW_WIDTH, WIDE, WIDE_FOV, blankPose, distanceScale, fitStackPose, idleTurn, lerp, links, mixPose, shortness, type Pose, type TextLayout } from './stage';
 import { STACK_ON_ARRAY } from './layout';
 import { ease, type SceneState } from './timeline';
 
@@ -39,7 +39,6 @@ const TUNING = {
   scanPeriod: 11, // seconds per probe sweep across the wafer
   parallaxAz: 0.07, // radians of camera azimuth at the pointer's far left/right
   parallaxEl: 0.035,
-  narrowWidth: 860, // matches the CSS breakpoint that centres the text
   fallbackAccent: '#64d2ff',
 };
 
@@ -136,6 +135,10 @@ const GOVERNOR = {
   hopeless: 0.05, // average seconds per frame (20 fps) that no level can be allowed to keep
   hopelessWindows: 3, // such windows in a row without post-processing before the scene gives up
   hopelessAnyLevel: 8, // and in a row at any level, in case the steps down stall
+  farGone: 0.1, // a window averaging this (10 fps) without post-processing ends it at once
+  stalled: 0.08, // seconds: a frame this long is a stalled one
+  stalledFrames: 12, // this many of those in a row without post-processing end it too, grace period or not,
+  stalledAfter: 2, // once the scene has run this many seconds: the page's own loading is not judged
 };
 
 /** What the page knows beyond the scene state. */
@@ -148,22 +151,7 @@ export interface FrameView {
   band: { scene: number; y: number; opacity: number } | null;
 }
 
-/** A rectangle of the viewport in fractions of its size, y down. */
-export interface TextArea {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-/** Where the last scene's text sits: its heading, the publication row under it, and the navigation bar's share of the top. */
-export interface TextLayout {
-  head: TextArea;
-  row: TextArea;
-  top: number;
-  /** False when the text is taller than the screen and scrolls instead of staying put. */
-  pinned: boolean;
-}
+export type { TextArea, TextLayout } from './stage';
 
 export interface SceneRenderer {
   frame(state: SceneState, timeSec: number, view?: FrameView): void;
@@ -195,6 +183,8 @@ export interface SceneStats {
   software: boolean;
   /** Average time between frames over the last second, in milliseconds. */
   frameMs: number;
+  /** Where the subject's origin sat in the last frame: fractions of the viewport, y down. */
+  subject: [number, number];
 }
 
 function clamp01(v: number): number {
@@ -234,7 +224,7 @@ function pickTier(software: boolean, width: number): Tier {
   if (software) return 'low';
   const nav = navigator as Navigator & { deviceMemory?: number };
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-  if (width <= TUNING.narrowWidth || coarse || (nav.hardwareConcurrency || 8) <= 4 || (nav.deviceMemory || 8) <= 4) return 'medium';
+  if (width <= NARROW_WIDTH || coarse || (nav.hardwareConcurrency || 8) <= 4 || (nav.deviceMemory || 8) <= 4) return 'medium';
   return 'high';
 }
 
@@ -245,6 +235,11 @@ export interface RendererOptions {
   level?: number;
   /** Called once when even the lightest level cannot be drawn at a usable pace. */
   onTooSlow?: () => void;
+  /**
+   * For taking the frames of the lite scene (lite.ts): no shade behind the text and no film grain.
+   * The lite player draws the shade itself, where the text is on the screen it runs on.
+   */
+  clean?: boolean;
 }
 
 export async function createRenderer(
@@ -391,7 +386,7 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
       }
       gradePass = new GradePass(grade, {
         aberration: full && tier === 'high' ? TUNING.aberration : 0,
-        grain: TUNING.grain,
+        grain: opts.clean ? 0 : TUNING.grain,
         blurTaps: full ? (tier === 'high' ? 8 : 5) : 0,
         streakTaps: full && tier === 'high' ? 10 : 0,
         fxaa,
@@ -404,58 +399,18 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
   };
 
   // The last scene's pose, moved into the room its text leaves (see `textLayout`).
-  // The stack's width and height in viewport heights, as posed:
-  const STACK_SPAN = { narrow: { w: 0.39, h: 0.36 }, wide: { w: 0.7, h: 0.5 } };
   let lastLayout: TextLayout | null = null;
   let lastPose: Pose | null = null;
   const fittedPose = blankPose();
   function fitLastPose(): void {
-    lastPose = null;
-    const lay = lastLayout;
-    if (!lay) return;
-    const base = (narrow ? NARROW : WIDE)[subjects.length - 1];
-    const p = mixPose(base, base, 0, fittedPose);
-    const aspect = width / height;
-    const scale = distanceScale(narrow, aspect);
-    const stretch = 1 + shortness(narrow, height); // the frame code widens the scrim by this
-    // Narrow: heading and row fill the lower part, the stack goes above them. Wide: the row runs
-    // across the screen under the heading, the stack goes beside the heading, above the row.
-    const room = narrow
-      ? { left: 0, right: 1, top: lay.top, bottom: lay.head.top }
-      : { left: lay.head.right + 0.04, right: 1, top: lay.top, bottom: lay.row.top };
-    const text = { left: 0, right: 1, top: narrow ? lay.head.top : lay.row.top, bottom: lay.row.bottom };
-    const roomWidth = room.right - room.left;
-    const roomHeight = room.bottom - room.top;
-    p.tight = 0;
-    if (lay.pinned && roomWidth > 0.18 && roomHeight > 0.16) {
-      p.scrim[0] = (text.left + text.right) / 2;
-      p.scrim[1] = (text.top + text.bottom) / 2;
-      p.scrim[2] = (text.right - text.left) / 2 + 0.03;
-      p.scrim[3] = ((text.bottom - text.top) / 2 + 0.02) / stretch;
-      p.ox = (room.left + room.right) / 2 - 0.5;
-      p.oy = (room.top + room.bottom) / 2 - 0.5;
-      const span = narrow ? STACK_SPAN.narrow : STACK_SPAN.wide;
-      const fill = narrow ? { w: 1.1, h: 0.8 } : { w: 0.9, h: 0.85 }; // how much of the room it may take
-      p.dist = base.dist * Math.max(1, span.h / scale / (roomHeight * fill.h), span.w / scale / aspect / (roomWidth * fill.w));
-    } else {
-      // No room beside the text (a phone on its side), or the text scrolls over the subject: the
-      // stack stays in the middle, dimmed everywhere.
-      p.ox = 0;
-      p.oy = 0;
-      p.scrim[0] = 0.5;
-      p.scrim[1] = 0.5;
-      p.scrim[2] = 0.6;
-      p.scrim[3] = 0.6 / stretch;
-      p.scrim[4] = 0.9;
-    }
-    lastPose = p;
+    lastPose = lastLayout ? fitStackPose(lastLayout, width, height, fittedPose) : null;
   }
 
   function resize(w: number, h: number, dpr: number): void {
     width = Math.max(1, Math.round(w));
     height = Math.max(1, Math.round(h));
     deviceDpr = dpr || 1;
-    narrow = width <= TUNING.narrowWidth;
+    narrow = width <= NARROW_WIDTH;
     camera.aspect = width / height;
     camera.fov = narrow ? NARROW_FOV : WIDE_FOV;
     fitLastPose();
@@ -479,7 +434,14 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
   let probing = 0; // windows left in which a slow one counts against the last climb
   let cooldown = GOVERNOR.cooldown;
   let dire = 0; // windows in a row far too slow to show
+  let stalled = 0; // frames in a row that each took far too long
+  let age = 0; // seconds of frames since the first one
   let gaveUp = false;
+  const giveUp = () => {
+    if (gaveUp) return;
+    gaveUp = true;
+    opts.onTooSlow?.();
+  };
   // a run of steps down without a good window in between
   const run = { from: 0, first: 0, steps: 0 };
   const startLevel = level;
@@ -506,6 +468,7 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
       longest = 0;
       strikes = 0;
       quick = 0;
+      stalled = 0;
       wait = Math.max(wait, GOVERNOR.settle);
       return;
     }
@@ -517,6 +480,15 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
       shown.total = 0;
     }
     if (forced) return;
+    // Nothing but very long frames since the page opened, with every effect off already: no need
+    // to sit through the grace period and three windows of it. A hitch (shaders, textures) is a few
+    // such frames, never this many.
+    age += dt;
+    stalled = dt > GOVERNOR.stalled ? stalled + 1 : 0;
+    if (stalled >= GOVERNOR.stalledFrames && age >= GOVERNOR.stalledAfter && at(level).mode === 'bare') {
+      giveUp();
+      return;
+    }
     if (wait > 0) {
       wait -= dt;
       return;
@@ -532,11 +504,11 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
     longest = 0;
 
     // A machine that cannot hold 20 fps with every effect off (software GL on a slow CPU) is
-    // better served by the still drawings than by a stuttering canvas.
+    // better served by the lite scene than by a stuttering canvas.
     dire = average > GOVERNOR.hopeless ? dire + 1 : 0;
-    if (!gaveUp && (dire >= GOVERNOR.hopelessAnyLevel || (dire >= GOVERNOR.hopelessWindows && at(level).mode === 'bare'))) {
-      gaveUp = true;
-      opts.onTooSlow?.();
+    const bare = at(level).mode === 'bare';
+    if (!gaveUp && (dire >= GOVERNOR.hopelessAnyLevel || (bare && (dire >= GOVERNOR.hopelessWindows || average > GOVERNOR.farGone)))) {
+      giveUp();
       return;
     }
 
@@ -603,6 +575,7 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
   let parallaxY = 0;
   const rimPoint = new THREE.Vector3();
   const rimDir = new THREE.Vector3();
+  const subjectAt: [number, number] = [0.5, 0.5];
 
   function place(index: number, turn: number, scale: number, x: number, y: number, z: number): void {
     const s = subjects[index];
@@ -753,14 +726,16 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
     // screen-space helpers
     grade.uTime.value = time;
     grade.uScrim.value.set(pose.scrim[0], 1 - pose.scrim[1], pose.scrim[2], pose.scrim[3] * (1 + short));
-    grade.uScrimStrength.value = pose.scrim[4];
+    grade.uScrimStrength.value = opts.clean ? 0 : pose.scrim[4];
     back.center.set(0.5 + pose.ox, 0.5 - oy);
+    subjectAt[0] = 0.5 + pose.ox;
+    subjectAt[1] = 0.5 + oy;
     back.level.value = pose.glow;
     grade.uLens.value.set(dist, pose.lens[0], pose.lens[1], pose.lens[2]);
     grade.uClip.value.set(camera.near, camera.far);
     grade.uStreak.value.set(TUNING.streak * air, TUNING.streakLength);
     const band = view ? view.band : null;
-    if (band && band.opacity > 0.01) {
+    if (band && band.opacity > 0.01 && !opts.clean) {
       const p = (band.scene >= last && lastPose) || (narrow ? NARROW : WIDE)[Math.min(last, Math.max(0, band.scene))];
       // `band.y` is the middle of the pin; the text may sit above or below it
       grade.uBand.value.set(p.scrim[0], 1 - (band.y + p.scrim[1] - 0.5), p.scrim[2], p.scrim[3] * (1 + short));
@@ -867,6 +842,7 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
         gpu,
         software,
         frameMs,
+        subject: [subjectAt[0], subjectAt[1]],
       };
     },
     tier,

@@ -118,6 +118,75 @@ export function blankPose(): Pose {
   return { az: 0, el: 0, dist: 1, lookY: 0, ox: 0, oy: 0, fogNear: 0, fogFar: 1, exposure: 1, sway: 0, scrim: [0.5, 0.5, 1, 1, 0], glow: 0, envTurn: 0, envSwing: 0, envLevel: 1, tight: 0, lens: [1, 1, 0], rim: 0, grating: 0 };
 }
 
+/** Up to this viewport width the text is centred and the narrow poses are used (the CSS breakpoint). */
+export const NARROW_WIDTH = 860;
+
+/** A rectangle of the viewport in fractions of its size, y down. */
+export interface TextArea {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Where the last scene's text sits: its heading, the publication row under it, and the navigation bar's share of the top. */
+export interface TextLayout {
+  head: TextArea;
+  row: TextArea;
+  top: number;
+  /** False when the text is taller than the screen and scrolls instead of staying put. */
+  pinned: boolean;
+}
+
+// The stack's width and height in viewport heights, as posed:
+const STACK_SPAN = { narrow: { w: 0.39, h: 0.36 }, wide: { w: 0.7, h: 0.5 } };
+
+/**
+ * The last scene's pose, moved into the room its text leaves. That text is large and its size
+ * depends on the language and the screen, so the stack is framed there instead of at a fixed place.
+ * `width` and `height` are the viewport's, in CSS pixels.
+ */
+export function fitStackPose(lay: TextLayout, width: number, height: number, out: Pose): Pose {
+  const narrow = width <= NARROW_WIDTH;
+  const table = narrow ? NARROW : WIDE;
+  const base = table[table.length - 1];
+  const p = mixPose(base, base, 0, out);
+  const aspect = width / height;
+  const scale = distanceScale(narrow, aspect);
+  const stretch = 1 + shortness(narrow, height); // the frame code widens the scrim by this
+  // Narrow: heading and row fill the lower part, the stack goes above them. Wide: the row runs
+  // across the screen under the heading, the stack goes beside the heading, above the row.
+  const room = narrow
+    ? { left: 0, right: 1, top: lay.top, bottom: lay.head.top }
+    : { left: lay.head.right + 0.04, right: 1, top: lay.top, bottom: lay.row.top };
+  const text = { left: 0, right: 1, top: narrow ? lay.head.top : lay.row.top, bottom: lay.row.bottom };
+  const roomWidth = room.right - room.left;
+  const roomHeight = room.bottom - room.top;
+  p.tight = 0;
+  if (lay.pinned && roomWidth > 0.18 && roomHeight > 0.16) {
+    p.scrim[0] = (text.left + text.right) / 2;
+    p.scrim[1] = (text.top + text.bottom) / 2;
+    p.scrim[2] = (text.right - text.left) / 2 + 0.03;
+    p.scrim[3] = ((text.bottom - text.top) / 2 + 0.02) / stretch;
+    p.ox = (room.left + room.right) / 2 - 0.5;
+    p.oy = (room.top + room.bottom) / 2 - 0.5;
+    const span = narrow ? STACK_SPAN.narrow : STACK_SPAN.wide;
+    const fill = narrow ? { w: 1.1, h: 0.8 } : { w: 0.9, h: 0.85 }; // how much of the room it may take
+    p.dist = base.dist * Math.max(1, span.h / scale / (roomHeight * fill.h), span.w / scale / aspect / (roomWidth * fill.w));
+  } else {
+    // No room beside the text (a phone on its side), or the text scrolls over the subject: the
+    // stack stays in the middle, dimmed everywhere.
+    p.ox = 0;
+    p.oy = 0;
+    p.scrim[0] = 0.5;
+    p.scrim[1] = 0.5;
+    p.scrim[2] = 0.6;
+    p.scrim[3] = 0.6 / stretch;
+    p.scrim[4] = 0.9;
+  }
+  return p;
+}
+
 /**
  * Link k says where subject k + 1 lives inside subject k: its anchor in k's units, its size there,
  * and how far k falls away (into the fog) once the camera has arrived.
