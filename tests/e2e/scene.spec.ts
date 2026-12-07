@@ -247,6 +247,23 @@ test.describe('scroll scene', () => {
     expect(canvas.height).toBeGreaterThanOrEqual(canvas.cssHeight - 1);
   });
 
+  test('falls back to the still drawings when frames stay far too slow @perf', async ({ page }) => {
+    // every frame costs 90 ms, as on software GL with a slow CPU: no level can hold 20 fps
+    await page.addInitScript(() => {
+      const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) =>
+        raf((t) => {
+          const until = performance.now() + 90;
+          while (performance.now() < until);
+          cb(t);
+        });
+    });
+    await page.goto('/');
+    await expect(page.locator('.scroll-story')).toHaveClass(/\bis-still\b/, { timeout: 90_000 });
+    await expectStillMode(page);
+    await expectAllCopyVisible(page);
+  });
+
   test('keeps up a frame rate while scrolling at 390px @perf', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');

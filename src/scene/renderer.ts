@@ -133,6 +133,9 @@ const GOVERNOR = {
   gain: 0.88, // steps down must cut the frame time to this share, or the canvas is not the limit
   cooldown: 60, // seconds the level is left alone after finding that out
   pause: 1, // longer gaps are tab switches, not slow frames
+  hopeless: 0.05, // average seconds per frame (20 fps) that no level can be allowed to keep
+  hopelessWindows: 3, // such windows in a row without post-processing before the scene gives up
+  hopelessAnyLevel: 8, // and in a row at any level, in case the steps down stall
 };
 
 /** What the page knows beyond the scene state. */
@@ -240,6 +243,8 @@ export interface RendererOptions {
   quality: Quality;
   /** Pins a render level (index into the list above), for looking at one in isolation. */
   level?: number;
+  /** Called once when even the lightest level cannot be drawn at a usable pace. */
+  onTooSlow?: () => void;
 }
 
 export async function createRenderer(
@@ -473,6 +478,8 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
   let climbAfter = GOVERNOR.climb;
   let probing = 0; // windows left in which a slow one counts against the last climb
   let cooldown = GOVERNOR.cooldown;
+  let dire = 0; // windows in a row far too slow to show
+  let gaveUp = false;
   // a run of steps down without a good window in between
   const run = { from: 0, first: 0, steps: 0 };
   const startLevel = level;
@@ -523,6 +530,15 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
     frames = 0;
     total = 0;
     longest = 0;
+
+    // A machine that cannot hold 20 fps with every effect off (software GL on a slow CPU) is
+    // better served by the still drawings than by a stuttering canvas.
+    dire = average > GOVERNOR.hopeless ? dire + 1 : 0;
+    if (!gaveUp && (dire >= GOVERNOR.hopelessAnyLevel || (dire >= GOVERNOR.hopelessWindows && at(level).mode === 'bare'))) {
+      gaveUp = true;
+      opts.onTooSlow?.();
+      return;
+    }
 
     if (average > GOVERNOR.slow) {
       quick = 0;

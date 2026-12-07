@@ -110,7 +110,13 @@ export async function initScrollStory(root: HTMLElement): Promise<void> {
     // Listen before the (asynchronous) set-up, so a context lost while shaders compile still falls back.
     listen(canvas, 'webglcontextlost', () => fallback('the GL context was lost'));
     listen(reducedMotion, 'change', () => reducedMotion.matches && fallback('reduced motion is on'));
-    const created = await createRenderer(canvas, { accent, quality, level });
+    const created = await createRenderer(canvas, {
+      accent,
+      quality,
+      level,
+      // deferred: the renderer is inside its own frame when it reports this
+      onTooSlow: () => setTimeout(() => fallback('frames are too slow'), 0),
+    });
     if (stopped) {
       created?.dispose();
       return;
