@@ -21,9 +21,24 @@ const roleOf = (p: Publication) => (p.first ? copy.role.first : copy.role.co);
 ---
 
 <Base lang={lang} page="publications">
-  <div class="page">
+  <header class="page-head" data-backdrop="stack">
+    <img
+      class="page-backdrop"
+      src="/backdrop/stack.webp"
+      srcset="/backdrop/stack-s.webp 1200w, /backdrop/stack.webp 2400w"
+      sizes="(max-width: 700px) 240vw, 100vw"
+      width="2400"
+      height="800"
+      alt=""
+      decoding="async"
+      fetchpriority="high"
+    />
     <div class="wrap">
       <h1>{copy.nav.publications}</h1>
+    </div>
+  </header>
+  <div class="page">
+    <div class="wrap">
 
       {
         [lead].map((p) => (
