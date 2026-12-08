@@ -53,43 +53,48 @@ a { color: inherit; }
 .nav a { color: inherit; text-decoration: none; }
 .nav .brand { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin-left: -12px; color: var(--fg); }
 .nav .brand svg { display: block; }
-.nav .links { display: flex; align-items: center; gap: 26px; color: var(--dim); }
 .nav .links a:hover, .nav .links a[aria-current] { color: var(--fg); }
-.nav .lang { display: inline-flex; gap: 10px; margin-left: 6px; padding-left: 20px; border-left: 1px solid var(--rule); }
+.nav .lang { display: flex; gap: 22px; margin: 8px 0 0; padding: 14px 0 0; border-top: 1px solid var(--rule); width: 100%; }
 .nav .lang a[aria-current] { font-weight: 600; }
 
 .nav-toggle {
   position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; overflow: hidden;
 }
-.menu-btn { display: none; }
-@media (min-width: 861px) {
-  .nav-toggle { display: none; }
+.menu-btn {
+  display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin-right: -12px;
+  cursor: pointer;
 }
+.menu-btn .bars, .menu-btn .bars::before, .menu-btn .bars::after {
+  display: block; width: 18px; height: 2px; background: var(--fg); position: relative;
+  transition: transform .2s ease, top .2s ease, background-color .2s ease;
+}
+.menu-btn .bars::before, .menu-btn .bars::after { content: ""; position: absolute; left: 0; }
+.menu-btn .bars::before { top: -6px; }
+.menu-btn .bars::after { top: 6px; }
+.nav-toggle:focus-visible + .menu-btn { outline: 2px solid var(--accent); outline-offset: -4px; }
+.nav-toggle:checked + .menu-btn .bars { background: transparent; }
+.nav-toggle:checked + .menu-btn .bars::before { top: 0; transform: rotate(45deg); }
+.nav-toggle:checked + .menu-btn .bars::after { top: 0; transform: rotate(-45deg); }
 
-@media (max-width: 860px) {
-  .menu-btn {
-    display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin-right: -12px;
-    cursor: pointer;
-  }
-  .menu-btn .bars, .menu-btn .bars::before, .menu-btn .bars::after {
-    display: block; width: 18px; height: 2px; background: var(--fg); position: relative;
-  }
-  .menu-btn .bars::before, .menu-btn .bars::after { content: ""; position: absolute; left: 0; }
-  .menu-btn .bars::before { top: -6px; }
-  .menu-btn .bars::after { top: 6px; }
-  .nav-toggle:focus-visible + .menu-btn { outline: 2px solid var(--accent); outline-offset: -4px; }
-  .nav-toggle:checked + .menu-btn .bars { background: transparent; }
-  .nav-toggle:checked + .menu-btn .bars::before { top: 0; transform: rotate(45deg); }
-  .nav-toggle:checked + .menu-btn .bars::after { top: 0; transform: rotate(-45deg); }
-
+.nav .links {
+  display: none; position: absolute; top: var(--nav-h); left: 0; right: 0;
+  flex-direction: column; align-items: flex-start; gap: 0; padding: 8px max(22px, 4vw) 18px;
+  background: var(--bg); border-bottom: 1px solid var(--rule); font-size: 16px; color: var(--dim);
+}
+.nav-toggle:checked ~ .links { display: flex; }
+.nav .links > a { padding: 12px 0; width: 100%; }
+@media (min-width: 861px) {
   .nav .links {
-    display: none; position: absolute; top: var(--nav-h); left: 0; right: 0;
-    flex-direction: column; align-items: flex-start; gap: 0; padding: 8px max(22px, 4vw) 18px;
-    background: var(--bg); border-bottom: 1px solid var(--rule); font-size: 16px;
+    left: auto; right: max(10px, calc(4vw - 12px)); top: calc(var(--nav-h) + 8px); width: 15rem;
+    padding: 10px 22px 18px; font-size: 15px;
+    border: 1px solid var(--rule); border-radius: 14px;
+    background: color-mix(in srgb, var(--bg) 94%, transparent);
+    box-shadow: 0 18px 48px rgb(0 0 0 / .45);
   }
-  .nav-toggle:checked ~ .links { display: flex; }
-  .nav .links > a { padding: 12px 0; width: 100%; }
-  .nav .lang { margin: 8px 0 0; padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--rule); width: 100%; gap: 22px; }
+  .nav .links > a { padding: 10px 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-btn .bars, .menu-btn .bars::before, .menu-btn .bars::after { transition: none; }
 }
 
 /* ---------- home: scroll scenes ---------- */

@@ -1,6 +1,6 @@
 // Procedural canvas textures. Everything is drawn from the shared floorplan in layout.ts.
 import * as THREE from 'three';
-import { BLOCKS, CHIP_HALF, DIE_PITCH, DIE_SIZE, HERO_DIE, ROUTES, hash, type Block, type BlockKind } from './layout';
+import { CHIP_HALF, DIE_PITCH, DIE_SIZE, HERO_DIE, MACROS, ROUTES, hash, type Rect, type RegionKind } from './layout';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -60,12 +60,25 @@ interface KindLook {
   sheen: number;
 }
 
-const WAFER_LOOK: Record<BlockKind, KindLook> = {
-  sram: { albedo: [0.54, 0.58, 0.66], rough: 0.28, height: 0.72, film: 0.78, sheen: 0.46 },
-  logic: { albedo: [0.4, 0.44, 0.52], rough: 0.4, height: 0.62, film: 0.46, sheen: 0.38 },
-  analog: { albedo: [0.3, 0.33, 0.39], rough: 0.3, height: 0.66, film: 0.22, sheen: 0.32 },
-  cap: { albedo: [0.44, 0.46, 0.5], rough: 0.24, height: 0.58, film: 0.6, sheen: 0.4 },
-};
+/** What shows of a macro at the size of a die on the wafer: its arrays, the circuits around them, its outline. */
+const WAFER_LOOK = {
+  array: { albedo: [0.51, 0.55, 0.63], rough: 0.28, height: 0.72, film: 0.78, sheen: 0.46 },
+  periphery: { albedo: [0.4, 0.44, 0.52], rough: 0.4, height: 0.66, film: 0.46, sheen: 0.38 },
+  body: { albedo: [0.3, 0.33, 0.39], rough: 0.3, height: 0.62, film: 0.22, sheen: 0.32 },
+} satisfies Record<string, KindLook>;
+
+/** The die's floorplan reduced to what a wafer map shows, largest parts first. */
+function waferParts(): { r: Rect; look: KindLook }[] {
+  const parts: { r: Rect; look: KindLook }[] = [];
+  for (const m of MACROS) {
+    parts.push({ r: m.outline, look: WAFER_LOOK.body });
+    const below = m.regions.filter((r) => r.kind === 'control')[0];
+    parts.push({ r: { x0: m.outline.x0, x1: m.outline.x1, z0: below.z0, z1: m.outline.z1 }, look: WAFER_LOOK.periphery });
+    parts.push({ r: m.spine, look: WAFER_LOOK.periphery });
+    for (const b of m.banks) parts.push({ r: b, look: WAFER_LOOK.array });
+  }
+  return parts;
+}
 
 /**
  * Top face of the wafer, seen from above with canvas y = world z: every die is a miniature of the
@@ -73,8 +86,12 @@ const WAFER_LOOK: Record<BlockKind, KindLook> = {
  */
 export function waferTextures(size: number, anisotropy: number): WaferTextures {
   const A = canvas(size);
-  const S = canvas(size);
-  const F = canvas(size);
+  // Only the colours are ever looked at closely: the other two maps stop at 2048 px, drawn in the
+  // same coordinates (a 4096 px map is 90 MB on the GPU with its mipmaps).
+  const lesser = Math.min(size, 2048);
+  const S = canvas(lesser);
+  const F = canvas(lesser);
+  for (const c of [S.ctx, F.ctx]) c.scale(lesser / size, lesser / size);
   const half = size / 2;
   const px = (v: number) => half + v * half;
 
@@ -95,6 +112,7 @@ export function waferTextures(size: number, anisotropy: number): WaferTextures {
 
   const n = Math.ceil(1 / DIE_PITCH) + 1;
   const dieHalf = (DIE_SIZE / 2) * half;
+  const parts = waferParts();
   for (let j = -n; j <= n; j++) {
     for (let i = -n; i <= n; i++) {
       const cx = i * DIE_PITCH;
@@ -112,8 +130,7 @@ export function waferTextures(size: number, anisotropy: number): WaferTextures {
       F.ctx.fillStyle = rgb(0.3, 0.5 + v * 0.16, 0);
       F.ctx.fillRect(x, y, d, d);
       const hero = i === HERO_DIE.i && j === HERO_DIE.j;
-      for (const b of BLOCKS) {
-        const look = WAFER_LOOK[b.kind];
+      for (const { r: b, look } of parts) {
         const bx = px(cx) + (b.x0 / CHIP_HALF) * dieHalf;
         const by = px(cz) + (b.z0 / CHIP_HALF) * dieHalf;
         const bw = ((b.x1 - b.x0) / CHIP_HALF) * dieHalf;
@@ -148,7 +165,7 @@ export function waferTextures(size: number, anisotropy: number): WaferTextures {
   };
 }
 
-function blockRect(ctx: Ctx, b: Block, size: number, grow: number): [number, number, number, number] {
+function rectPx(b: Rect, size: number, grow: number): [number, number, number, number] {
   const s = size / (2 * CHIP_HALF);
   return [
     (b.x0 + CHIP_HALF) * s - grow,
@@ -197,13 +214,13 @@ export function chipTextures(size: number, anisotropy: number): ChipTextures {
   const ring = px(-0.835);
   A.ctx.strokeRect(ring, ring, size - ring * 2, size - ring * 2);
 
-  // contact shadows under each block
+  // contact shadows under each macro: they are low, so the shadow is close
   A.ctx.save();
   A.ctx.shadowColor = 'rgba(0,0,0,0.9)';
-  A.ctx.shadowBlur = size / 40;
+  A.ctx.shadowBlur = size / 90;
   A.ctx.fillStyle = 'rgba(0,0,0,0.85)';
-  for (const b of BLOCKS) {
-    const [x, y, w, h] = blockRect(A.ctx, b, size, size / 300);
+  for (const m of MACROS) {
+    const [x, y, w, h] = rectPx(m.outline, size, size / 500);
     A.ctx.fillRect(x, y, w, h);
   }
   A.ctx.restore();
@@ -253,70 +270,150 @@ export function chipTextures(size: number, anisotropy: number): ChipTextures {
   };
 }
 
+/** The region kinds that have a tile of their own (edge cells and the tracking column wear the array's). */
+export type TileKind = Exclude<RegionKind, 'edge' | 'tracking'>;
+
 /**
- * Tileable top-face pattern for a block kind. RGB is the albedo, and the same texture is used as
- * the roughness map (green channel), so brighter tracks are also the rougher ones.
+ * Tileable top-face pattern of one part of a memory macro, drawn with the array side up. RGB is the
+ * albedo, and the same texture is the roughness map (green), so brighter metal is also rougher.
+ * What one repeat covers is the builder's business: two cells of the array, one row of the
+ * decoder, one sense amplifier's worth of columns in the column strip.
  */
-export function patternTexture(kind: BlockKind, anisotropy: number): THREE.CanvasTexture {
+export function regionTexture(kind: TileKind, anisotropy: number, pixels = 256): THREE.CanvasTexture {
+  // drawn in units of a 256 px tile, whatever its real size
   const size = 256;
-  const { el, ctx } = canvas(size);
-  if (kind === 'sram') {
-    ctx.fillStyle = grey(0.3);
-    ctx.fillRect(0, 0, size, size);
-    for (let y = 0; y < size; y += 4) {
-      ctx.fillStyle = grey(0.44 + 0.08 * hash(y, 2));
-      ctx.fillRect(0, y, size, 2);
-    }
-    for (let x = 0; x < size; x += 32) {
-      ctx.fillStyle = grey(0.62);
-      ctx.fillRect(x, 0, 2, size);
-      ctx.fillStyle = grey(0.2);
-      ctx.fillRect(x + 14, 0, 4, size);
-    }
-    for (let y = 0; y < size; y += 64) {
-      ctx.fillStyle = grey(0.18);
-      ctx.fillRect(0, y, size, 5);
-    }
-  } else if (kind === 'logic') {
-    ctx.fillStyle = grey(0.26);
-    ctx.fillRect(0, 0, size, size);
-    for (let y = 0; y < size; y += 8) {
-      let x = 0;
-      let k = 0;
-      while (x < size) {
-        const w = 4 + Math.floor(hash(y, k, 5) * 18);
-        ctx.fillStyle = grey(0.3 + 0.3 * hash(k, y, 9));
-        ctx.fillRect(x, y + 1, Math.min(w - 1, size - x), 6);
-        x += w;
-        k++;
+  const { el, ctx } = canvas(pixels);
+  ctx.scale(pixels / size, pixels / size);
+  const fill = (v: number, x: number, y: number, w: number, h: number) => {
+    ctx.fillStyle = grey(v);
+    ctx.fillRect(x, y, w, h);
+  };
+  fill(0.25, 0, 0, size, size);
+  switch (kind) {
+    case 'array': {
+      // two columns by two rows. Bit lines run down the tile: a pair to each cell with the supply
+      // between them and ground shared with the next cell; one word line crosses each row.
+      fill(0.29, 0, 0, size, size);
+      for (let c = 0; c < 2; c++) {
+        const x = c * 128;
+        fill(0.66, x + 22, 0, 12, size); // bit line
+        fill(0.66, x + 94, 0, 12, size); // its complement
+        fill(0.46, x + 59, 0, 10, size); // supply
+        fill(0.5, x - 5, 0, 10, size); // ground, shared
       }
+      fill(0.5, 251, 0, 5, size);
+      for (let r = 0; r < 2; r++) {
+        const y = r * 128;
+        ctx.fillStyle = 'rgba(215,222,235,0.42)';
+        ctx.fillRect(0, y + 58, size, 12); // word line, a level above
+        fill(0.16, 0, y - 2, size, 4); // cell boundary
+      }
+      fill(0.16, 0, 254, size, 2);
+      break;
     }
-  } else if (kind === 'analog') {
-    ctx.fillStyle = grey(0.22);
-    ctx.fillRect(0, 0, size, size);
-    for (let k = 0; k < 26; k++) {
-      const x = Math.floor(hash(k, 1) * 8) * 32;
-      const y = Math.floor(hash(k, 2) * 8) * 32;
-      const w = (1 + Math.floor(hash(k, 3) * 3)) * 32 - 6;
-      const h = (1 + Math.floor(hash(k, 4) * 2)) * 32 - 6;
-      ctx.fillStyle = grey(0.3 + 0.25 * hash(k, 5));
-      ctx.fillRect(x + 3, y + 3, w, h);
+    case 'strap': {
+      // a row of well taps under a supply strap, two columns wide
+      fill(0.62, 0, 0, size, size);
+      fill(0.2, 0, 0, size, 26);
+      fill(0.2, 0, 230, size, 26);
+      for (const x of [34, 162]) fill(0.24, x, 92, 60, 72);
+      break;
     }
-    ctx.strokeStyle = grey(0.5);
-    ctx.lineWidth = 1;
-    for (let y = 16; y < size; y += 32) {
-      ctx.beginPath();
-      ctx.moveTo(0, y + 0.5);
-      ctx.lineTo(size, y + 0.5);
-      ctx.stroke();
+    case 'decoder': {
+      // two rows: a gate and a buffer to each, address lines running through
+      for (let r = 0; r < 2; r++) {
+        const y = r * 128;
+        fill(0.4, 44, y + 16, 72, 96);
+        fill(0.3, 52, y + 44, 56, 12);
+        fill(0.3, 52, y + 72, 56, 12);
+        fill(0.48, 136, y + 22, 84, 36);
+        fill(0.44, 136, y + 70, 84, 36);
+        fill(0.14, 0, y - 2, size, 4);
+      }
+      for (const x of [8, 20, 32, 232, 244]) fill(0.6, x, 0, 5, size);
+      break;
     }
-  } else {
-    ctx.fillStyle = grey(0.5);
-    ctx.fillRect(0, 0, size, size);
-    for (let y = 0; y < size; y += 16) {
-      ctx.fillStyle = grey(0.34);
-      ctx.fillRect(0, y, size, 2);
-      ctx.fillRect(y, 0, 2, size);
+    case 'wldriver': {
+      // two rows: wide fingers of the last driver stage, their metal running out toward the array
+      for (let r = 0; r < 2; r++) {
+        const y = r * 128;
+        fill(0.58, 28, y + 16, 228, 38);
+        fill(0.52, 28, y + 74, 228, 38);
+        fill(0.36, 10, y + 16, 12, 96);
+        fill(0.14, 0, y - 2, size, 4);
+      }
+      break;
+    }
+    case 'shift': {
+      // level shifters: a small cell to each column
+      for (let c = 0; c < 4; c++) fill(0.46, c * 64 + 12, 56, 40, 144);
+      fill(0.14, 0, 0, size, 20);
+      break;
+    }
+    case 'mux': {
+      // four columns come down through their pass gates and join toward one sense amplifier
+      for (let c = 0; c < 4; c++) {
+        const x = c * 64 + 26;
+        fill(0.6, x, 0, 12, 170);
+        fill(0.4, x - 10, 56, 32, 60);
+      }
+      fill(0.6, 26, 168, 204, 12);
+      fill(0.6, 122, 168, 12, 88);
+      break;
+    }
+    case 'sense': {
+      // a cross-coupled pair either side of the middle, and the footer that fires it
+      fill(0.5, 34, 44, 78, 130);
+      fill(0.5, 144, 44, 78, 130);
+      fill(0.32, 46, 78, 54, 16);
+      fill(0.32, 156, 78, 54, 16);
+      fill(0.32, 46, 124, 54, 16);
+      fill(0.32, 156, 124, 54, 16);
+      fill(0.62, 122, 0, 12, 200);
+      fill(0.42, 86, 198, 84, 34);
+      fill(0.13, 0, 0, 6, size);
+      fill(0.13, 250, 0, 6, size);
+      fill(0.13, 0, 0, size, 10);
+      break;
+    }
+    case 'write': {
+      // write drivers: two pairs of wide fingers
+      for (const x of [30, 78, 146, 194]) fill(0.5, x, 30, 32, 196);
+      fill(0.6, 122, 0, 12, size);
+      fill(0.13, 0, 0, size, 10);
+      break;
+    }
+    case 'io': {
+      // a latch in, a latch out
+      fill(0.42, 36, 26, 184, 88);
+      fill(0.42, 36, 142, 184, 88);
+      fill(0.56, 52, 58, 152, 14);
+      fill(0.56, 52, 174, 152, 14);
+      fill(0.13, 0, 0, size, 10);
+      fill(0.13, 0, 0, 6, size);
+      fill(0.13, 250, 0, 6, size);
+      break;
+    }
+    case 'control': {
+      // rows of standard cells, as random as synthesis leaves them
+      for (let y = 0; y < size; y += 16) {
+        let x = 0;
+        let k = 0;
+        while (x < size) {
+          const w = 10 + Math.floor(hash(y, k, 5) * 34);
+          fill(0.3 + 0.28 * hash(k, y, 9), x, y + 2, Math.min(w - 2, size - x), 12);
+          x += w;
+          k++;
+        }
+      }
+      break;
+    }
+    default: {
+      // pins: data in and data out for each sense amplifier
+      fill(0.2, 0, 0, size, size);
+      fill(0.78, 50, 60, 56, 136);
+      fill(0.78, 150, 60, 56, 136);
+      break;
     }
   }
   return finish(new THREE.CanvasTexture(el), false, anisotropy, true);

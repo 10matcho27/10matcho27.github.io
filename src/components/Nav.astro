@@ -62,3 +62,14 @@ const switcher: { lang: Lang; label: string }[] = [
     </span>
   </div>
 </nav>
+
+<script>
+  const toggle = document.getElementById('nav-toggle') as HTMLInputElement | null;
+  const nav = toggle?.closest('nav');
+  if (toggle && nav) {
+    const close = () => { toggle.checked = false; };
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && toggle.checked) { close(); toggle.focus(); } });
+    document.addEventListener('click', (e) => { if (toggle.checked && !nav.contains(e.target as Node)) close(); });
+    nav.querySelectorAll('.links a').forEach((a) => a.addEventListener('click', close));
+  }
+</script>

@@ -5,16 +5,17 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OcclusionPass } from './ao';
 import { studioEnvironment, studioUniforms } from './env';
 import { glowUniforms } from './glow';
 import { buildWorld, type Detail } from './objects';
 import { GradePass, backdrop, gradeUniforms, shadeOverlay } from './post';
-import { NARROW, NARROW_FOV, NARROW_WIDTH, WIDE, WIDE_FOV, blankPose, distanceScale, fitStackPose, idleTurn, lerp, links, mixPose, shortness, type Pose, type TextLayout } from './stage';
+import { LEVELS, LEVEL_ZERO, START_LEVEL, pickTier, resolveLevel, sameLevel, softwareGpu, type Quality, type Resolved, type Tier } from './quality';
+import { NARROW, NARROW_FOV, NARROW_WIDTH, POINTER, WIDE, WIDE_FOV, blankPose, distanceScale, fitStackPose, idleTurn, lerp, links, mixPose, shortness, stepSpring, type Pose, type TextLayout } from './stage';
 import { STACK_ON_ARRAY } from './layout';
 import { ease, type SceneState } from './timeline';
 
-export type Tier = 'high' | 'medium' | 'low';
-export type Quality = Tier | 'auto';
+export type { Quality, Tier } from './quality';
 
 /** Every look constant that is not composition (stage.ts) or geometry (layout.ts). */
 const TUNING = {
@@ -36,87 +37,24 @@ const TUNING = {
   underglow: 0.24, // light spilling from under the die
   arrayLight: 0.5, // studio light on the cell array: its polished lines mirror every strip at once
   accessPeriod: 2.6, // seconds per word-line access in the cell array
+  macroAccess: 0.42, // brightness of the same access drawn on the macro in the die scene
   scanPeriod: 11, // seconds per probe sweep across the wafer
-  parallaxAz: 0.07, // radians of camera azimuth at the pointer's far left/right
-  parallaxEl: 0.035,
+  occlusion: 0.85, // ultra tier: how much of the worked-out occlusion is applied
+  occlusionReach: 0.045, // and the radius it looks at, as a share of the camera's distance
   fallbackAccent: '#64d2ff',
 };
 
-/** Fixed budgets per tier. */
+/**
+ * Fixed budgets per tier. Ultra is the high tier's scene with finer textures and curves, under the
+ * same studio (a sharper reflection map would make every glint brighter); what it adds on screen (supersampling, occlusion, a smoother lens blur) is in the
+ * render levels and the post chain. It has no more light, bloom or dust than high.
+ */
 const DETAIL: Record<Tier, Detail> = {
-  high: { physical: true, bump: true, waferTexture: 2048, chipTexture: 1024, anisotropy: 8, array: { cols: 28, rows: 60 }, contacts: 7, lean: false, curveSegments: 128, dust: 620, bokeh: 34, analyticStudio: false },
-  medium: { physical: true, bump: false, waferTexture: 1024, chipTexture: 1024, anisotropy: 4, array: { cols: 22, rows: 47 }, contacts: 4, lean: false, curveSegments: 96, dust: 300, bokeh: 18, analyticStudio: false },
-  low: { physical: false, bump: false, waferTexture: 1024, chipTexture: 512, anisotropy: 1, array: { cols: 16, rows: 34 }, contacts: 1, lean: true, curveSegments: 64, dust: 140, bokeh: 0, analyticStudio: true },
+  ultra: { physical: true, bump: true, waferTexture: 4096, chipTexture: 2048, patternTexture: 512, anisotropy: 16, array: { cols: 28, rows: 60 }, contacts: 7, lean: false, curveSegments: 256, dust: 620, bokeh: 34, analyticStudio: false },
+  high: { physical: true, bump: true, waferTexture: 2048, chipTexture: 1024, patternTexture: 256, anisotropy: 8, array: { cols: 28, rows: 60 }, contacts: 7, lean: false, curveSegments: 128, dust: 620, bokeh: 34, analyticStudio: false },
+  medium: { physical: true, bump: false, waferTexture: 1024, chipTexture: 1024, patternTexture: 256, anisotropy: 4, array: { cols: 22, rows: 47 }, contacts: 4, lean: false, curveSegments: 96, dust: 300, bokeh: 18, analyticStudio: false },
+  low: { physical: false, bump: false, waferTexture: 1024, chipTexture: 512, patternTexture: 256, anisotropy: 1, array: { cols: 16, rows: 34 }, contacts: 1, lean: true, curveSegments: 64, dust: 140, bokeh: 0, analyticStudio: true },
 };
-
-/**
- * Render levels, best first. The governor walks down this list when frames run long, and back up
- * when they stop doing so. Effects go before pixels: nothing renders below the screen's CSS
- * resolution except the last level, which is kept for frames that crawl.
- */
-interface Level {
-  /**
-   * `full` renders to an HDR target with bloom, the lens and the grade; `plain` keeps the target and
-   * the grade only; `bare` draws straight to the canvas with tone mapping in the material shaders.
-   */
-  mode: 'full' | 'plain' | 'bare';
-  /** Upper bound on the device pixel ratio; below 1 the canvas is rendered small and scaled up. */
-  dpr: number;
-  msaa: number;
-  /** Smooth edges in the grade pass instead, where multisampling costs too much. */
-  fxaa: boolean;
-  bloomScale: number;
-}
-const LEVELS: Level[] = [
-  { mode: 'full', dpr: 2, msaa: 4, fxaa: false, bloomScale: 1 },
-  { mode: 'full', dpr: 1.5, msaa: 4, fxaa: false, bloomScale: 0.75 },
-  { mode: 'plain', dpr: 1.5, msaa: 4, fxaa: false, bloomScale: 0 },
-  { mode: 'plain', dpr: 1, msaa: 4, fxaa: false, bloomScale: 0 },
-  { mode: 'plain', dpr: 1, msaa: 0, fxaa: true, bloomScale: 0 },
-  { mode: 'bare', dpr: 1, msaa: 0, fxaa: false, bloomScale: 0 },
-  { mode: 'bare', dpr: 0.85, msaa: 0, fxaa: false, bloomScale: 0 },
-];
-/** Where each tier starts, which is also the best level it ever uses. */
-const START_LEVEL: Record<Tier, number> = { high: 0, medium: 1, low: 5 };
-
-/**
- * Memory limits of the HDR levels. The target takes 8 bytes a pixel plus 4 of depth, and every
- * sample of multisampling adds 12 more, so a large high-density screen would otherwise ask for
- * well over a gigabyte.
- */
-const POST_BUDGET = {
-  pixels: 8e6, // most pixels an HDR level renders; the pixel ratio comes down to fit
-  bytes: 230e6, // most the target may take; multisampling comes down to fit
-  dense: 2, // from this pixel ratio up the density does the antialiasing
-  fine: 1.25, // and from this one up it will do when multisampling does not fit
-};
-
-interface Resolved {
-  mode: Level['mode'];
-  pr: number;
-  samples: number;
-  fxaa: boolean;
-}
-
-/** What a level comes to on this screen. Levels that differ on paper can come out the same. */
-function resolveLevel(cfg: Level, width: number, height: number, deviceDpr: number): Resolved {
-  let pr = cfg.dpr >= 1 ? Math.min(Math.max(deviceDpr, 1), cfg.dpr) : cfg.dpr;
-  const out = (ratio: number, samples: number): Resolved => ({ mode: cfg.mode, pr: ratio, samples, fxaa: cfg.fxaa && samples === 0 });
-  if (cfg.mode === 'bare') return out(pr, 0);
-  const area = Math.max(1, width * height);
-  pr = Math.min(pr, Math.sqrt(POST_BUDGET.pixels / area));
-  if (pr >= POST_BUDGET.dense || cfg.msaa < 2) return out(pr, 0);
-  for (const samples of [4, 2]) {
-    if (samples <= cfg.msaa && area * pr * pr * (12 * samples + 12) <= POST_BUDGET.bytes) return out(pr, samples);
-  }
-  if (pr >= POST_BUDGET.fine) return out(pr, 0);
-  // a large screen at low density: its edges need the multisampling more than the last few pixels
-  return out(Math.sqrt(POST_BUDGET.bytes / 36 / area), 2);
-}
-
-function sameLevel(a: Resolved, b: Resolved): boolean {
-  return a.mode === b.mode && a.samples === b.samples && a.fxaa === b.fxaa && Math.abs(a.pr - b.pr) <= 0.01;
-}
 
 const GOVERNOR = {
   grace: 3, // seconds after the first frame that are not judged: shaders and textures are still arriving
@@ -161,8 +99,10 @@ export interface SceneRenderer {
    * the screen, so the subject is framed in the room it leaves instead of at a fixed place.
    */
   textLayout(layout: TextLayout | null): void;
-  /** Pointer position in -1..1 across the viewport, for the parallax. */
+  /** Pointer position in -1..1 across the viewport: the camera leans around the subject with it. */
   pointer(x: number, y: number): void;
+  /** The pointer has left the window: the camera eases back to rest. */
+  pointerGone(): void;
   dispose(): void;
   /** What the renderer is doing right now, for the `?debug=1` readout. */
   stats(): SceneStats;
@@ -185,6 +125,8 @@ export interface SceneStats {
   frameMs: number;
   /** Where the subject's origin sat in the last frame: fractions of the viewport, y down. */
   subject: [number, number];
+  /** How far the pointer has turned the camera around the subject: degrees to the side and upward. */
+  tilt: [number, number];
 }
 
 function clamp01(v: number): number {
@@ -211,28 +153,18 @@ function gpuName(gl: WebGLRenderingContext | WebGL2RenderingContext): string {
   }
 }
 
-/**
- * True only when the renderer string names a CPU rasteriser (SwiftShader, llvmpipe, WARP). A masked
- * or unknown string says nothing, and is treated as a GPU: the governor sorts out the rest.
- */
-function softwareRendering(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
-  return /swiftshader|llvmpipe|softpipe|software rasterizer|software renderer|basic render driver/i.test(gpuName(gl));
-}
-
-function pickTier(software: boolean, width: number): Tier {
-  // a CPU rasteriser gets the lean scene
-  if (software) return 'low';
-  const nav = navigator as Navigator & { deviceMemory?: number };
-  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-  if (width <= NARROW_WIDTH || coarse || (nav.hardwareConcurrency || 8) <= 4 || (nav.deviceMemory || 8) <= 4) return 'medium';
-  return 'high';
-}
-
 export interface RendererOptions {
   accent: string;
   quality: Quality;
-  /** Pins a render level (index into the list above), for looking at one in isolation. */
+  /** Pins a render level (numbered as in the readout: 0 is the high tier's best), for looking at one in isolation. */
   level?: number;
+  /** A GL renderer string to choose the tier by in place of this machine's, for trying the choice out. */
+  gpu?: string;
+  /**
+   * A camera of one's own for looking a subject over, in place of the scene's: azimuth, elevation
+   * (radians), distance, and the point looked at on the subject's plane (x, z). The subject holds still.
+   */
+  look?: number[];
   /** Called once when even the lightest level cannot be drawn at a usable pace. */
   onTooSlow?: () => void;
   /**
@@ -282,11 +214,27 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
     shaderFailed = true;
     console.error('scene: a shader program failed to link:', context.getProgramInfoLog(program));
   };
-  const pinned = typeof opts.level === 'number' && opts.level >= 0 && opts.level < LEVELS.length ? Math.floor(opts.level) : -1;
+  const asked = typeof opts.level === 'number' && Number.isFinite(opts.level) ? Math.floor(opts.level) + LEVEL_ZERO : -1;
+  const pinned = asked >= 0 && asked < LEVELS.length ? asked : -1;
   const forced = opts.quality !== 'auto' || pinned >= 0;
+  const look = opts.look && opts.look.length === 5 && opts.look.every(Number.isFinite) ? opts.look : null;
   const gpu = gpuName(gl);
-  const software = softwareRendering(gl);
-  const tier: Tier = opts.quality === 'auto' ? pickTier(software, canvas.clientWidth || window.innerWidth) : opts.quality;
+  const software = softwareGpu(gpu);
+  // a supersampled level is the ultra tier's own
+  const lavish = (i: number) => Boolean(LEVELS[i].over);
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const tier: Tier =
+    opts.quality === 'auto'
+      ? pickTier({
+          gpu: opts.gpu ?? gpu,
+          width: canvas.clientWidth || window.innerWidth,
+          coarse: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches,
+          cores: nav.hardwareConcurrency,
+          memory: nav.deviceMemory,
+        })
+      : opts.quality;
+  // ultra is the high tier's scene and effects, and more
+  const rich = tier === 'high' || tier === 'ultra';
   const detail = { ...DETAIL[tier] };
   detail.anisotropy = Math.min(detail.anisotropy, renderer.capabilities.getMaxAnisotropy());
   const accent = accentColor(opts.accent);
@@ -339,6 +287,7 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
   let composer: EffectComposer | null = null;
   let bloom: UnrealBloomPass | null = null;
   let gradePass: GradePass | null = null;
+  let occlusion: OcclusionPass | null = null;
   let target: THREE.WebGLRenderTarget | null = null;
   let level = pinned >= 0 ? pinned : START_LEVEL[tier];
   let resolved: Resolved = resolveLevel(LEVELS[level], 1, 1, 1);
@@ -350,11 +299,13 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
 
   const dropComposer = () => {
     bloom?.dispose();
+    occlusion?.dispose();
     gradePass?.dispose();
     composer?.dispose(); // disposes both of its targets, including `target`
     target?.dispose();
     composer = null;
     bloom = null;
+    occlusion = null;
     gradePass = null;
     target = null;
   };
@@ -362,8 +313,9 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
   const applyLevel = () => {
     const cfg = LEVELS[level];
     resolved = resolveLevel(cfg, width, height, deviceDpr);
-    const { pr, samples, fxaa } = resolved;
-    pixelRatioUniform.value = pr;
+    const { pr, scene: scenePr, samples, fxaa } = resolved;
+    // the scene's own pixels: point sizes follow them
+    pixelRatioUniform.value = scenePr;
     renderer.setPixelRatio(pr);
     renderer.setSize(width, height, false);
     if (cfg.mode === 'bare') {
@@ -376,26 +328,44 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
     if (!composer || key !== chainKey) {
       dropComposer();
       chainKey = key;
-      // the depth texture feeds the depth of field in the grade pass
+      // the depth texture feeds the depth of field in the grade pass, and the occlusion
       target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples, ...(full ? { depthTexture: new THREE.DepthTexture(1, 1) } : {}) });
       composer = new EffectComposer(renderer, target);
       composer.addPass(new RenderPass(scene, camera));
       if (full) {
         bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), TUNING.bloomStrength, TUNING.bloomRadius, TUNING.bloomThreshold);
         composer.addPass(bloom);
+        if (tier === 'ultra') {
+          occlusion = new OcclusionPass(camera, TUNING.occlusionReach);
+          composer.addPass(occlusion);
+        }
       }
       gradePass = new GradePass(grade, {
-        aberration: full && tier === 'high' ? TUNING.aberration : 0,
+        aberration: full && rich ? TUNING.aberration : 0,
         grain: opts.clean ? 0 : TUNING.grain,
-        blurTaps: full ? (tier === 'high' ? 8 : 5) : 0,
-        streakTaps: full && tier === 'high' ? 10 : 0,
+        // the blur's taps are turned by a different angle at every pixel: twice as many leave half the noise
+        blurTaps: full ? (tier === 'ultra' ? 16 : tier === 'high' ? 8 : 5) : 0,
+        streakTaps: full && rich ? 10 : 0,
         fxaa,
+        resolve: tier === 'ultra',
+        occlusion: occlusion ? occlusion.target.texture : null,
       });
       composer.addPass(gradePass);
     }
-    composer.setPixelRatio(pr);
+    composer.setPixelRatio(scenePr);
     composer.setSize(width, height);
+    // the bloom keeps to the canvas's pixels: its blurs are counted in them, and so is its look
     bloom?.setSize(width * pr * cfg.bloomScale, height * pr * cfg.bloomScale);
+    grade.uSuper.value.set(scenePr / pr, 0.25 / (width * pr), 0.25 / (height * pr));
+    if (occlusion) {
+      // half the canvas each way: it is smooth, and the grade pass averages it further
+      const w = Math.max(1, Math.round((width * pr) / 2));
+      const h = Math.max(1, Math.round((height * pr) / 2));
+      occlusion.resize(w, h);
+      grade.uOcclusion.value.set(TUNING.occlusion, 1 / w, 1 / h);
+    } else {
+      grade.uOcclusion.value.x = 0;
+    }
   };
 
   // The last scene's pose, moved into the room its text leaves (see `textLayout`).
@@ -505,16 +475,19 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
 
     // A machine that cannot hold 20 fps with every effect off (software GL on a slow CPU) is
     // better served by the lite scene than by a stuttering canvas.
-    dire = average > GOVERNOR.hopeless ? dire + 1 : 0;
+    // (the supersampled levels are not held against it: the scene has not been tried yet)
+    dire = average > GOVERNOR.hopeless && !lavish(level) ? dire + 1 : 0;
     const bare = at(level).mode === 'bare';
     if (!gaveUp && (dire >= GOVERNOR.hopelessAnyLevel || (bare && (dire >= GOVERNOR.hopelessWindows || average > GOVERNOR.farGone)))) {
       giveUp();
       return;
     }
 
-    if (average > GOVERNOR.slow) {
+    // the supersampled levels are a luxury: they are given up sooner than the rest
+    if (average > (LEVELS[level].slow ?? GOVERNOR.slow)) {
       quick = 0;
-      if (++strikes < GOVERNOR.strikes) return;
+      // (and one window too slow for any level is enough to leave them)
+      if (++strikes < GOVERNOR.strikes && !(lavish(level) && average > GOVERNOR.slow)) return;
       strikes = 0;
       if (probing > 0) {
         // the level just tried is too much: wait longer before trying it again
@@ -526,6 +499,8 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
         run.first = average;
       }
       let next = neighbour(level, 1);
+      // frames too slow for any level: the supersampled ones are all left at once
+      while (next >= 0 && lavish(next) && average > GOVERNOR.slow) next = neighbour(next, 1);
       // effects go first; resolution only when the frames crawl
       if (next >= 0 && at(next).pr < 1 && average < GOVERNOR.crawl) next = -1;
       const gained = average <= run.first * GOVERNOR.gain;
@@ -571,8 +546,9 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
   const up = new THREE.Vector3(0, 1, 0);
   let pointerX = 0;
   let pointerY = 0;
-  let parallaxX = 0;
-  let parallaxY = 0;
+  let pointerOver = false;
+  const follow = { x: { x: 0, v: 0 }, y: { x: 0, v: 0 } };
+  const tilt: [number, number] = [0, 0];
   const rimPoint = new THREE.Vector3();
   const rimDir = new THREE.Vector3();
   const subjectAt: [number, number] = [0.5, 0.5];
@@ -613,14 +589,28 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
     }
     const poses = narrow ? NARROW : WIDE;
     mixPose(poses[f], (f + 1 === last && lastPose) || poses[f + 1], e, pose);
-    const k = 1 - Math.exp(-Math.min(dt, 0.1) * 3.5);
-    parallaxX += (pointerX - parallaxX) * k;
-    parallaxY += (pointerY - parallaxY) * k;
-    const az = pose.az + Math.sin(time * 0.33) * pose.sway + parallaxX * TUNING.parallaxAz + drift * 0.07;
-    const el = Math.max(0.05, pose.el + Math.sin(time * 0.21 + 1) * pose.sway * 0.25 - parallaxY * TUNING.parallaxEl);
-    const dist = pose.dist * distanceScale(narrow, camera.aspect) * (1 - TUNING.drift * drift);
+    const [omega, zeta] = pointerOver ? POINTER.follow : POINTER.release;
+    const step = Math.min(Math.max(dt, 0), 0.1);
+    stepSpring(follow.x, pointerX, omega, zeta, step);
+    stepSpring(follow.y, pointerY, omega, zeta, step);
+    const parallaxX = follow.x.x;
+    const parallaxY = follow.y.x;
+    // the pointer above the middle lifts the camera, below it lowers it
+    tilt[0] = parallaxX * pose.tilt[0];
+    tilt[1] = -parallaxY * pose.tilt[parallaxY < 0 ? 1 : 2];
+    let az = pose.az + Math.sin(time * 0.33) * pose.sway + tilt[0] + drift * 0.07;
+    let el = Math.max(0.05, pose.el + Math.sin(time * 0.21 + 1) * pose.sway * 0.25 + tilt[1]);
+    let dist = pose.dist * distanceScale(narrow, camera.aspect) * (1 - TUNING.drift * drift);
     lookAt.set(0, pose.lookY, 0);
-    camera.position.set(Math.sin(az) * Math.cos(el) * dist, pose.lookY + Math.sin(el) * dist, Math.cos(az) * Math.cos(el) * dist);
+    if (look) {
+      [az, el, dist] = look;
+      lookAt.set(look[3], pose.lookY, look[4]);
+      pose.ox = 0;
+      pose.oy = 0;
+      pose.tight = 0;
+      pose.lens[2] = 0; // and all of it sharp
+    }
+    camera.position.set(lookAt.x + Math.sin(az) * Math.cos(el) * dist, pose.lookY + Math.sin(el) * dist, lookAt.z + Math.cos(az) * Math.cos(el) * dist);
     camera.up.copy(up);
     camera.lookAt(lookAt);
     const short = shortness(narrow, height);
@@ -636,8 +626,8 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
     for (const s of subjects) s.visible = false;
     const link = chain[f];
     // the wafer also turns with the scroll
-    const turnA = idleTurn(f, time) + (f === 0 ? Math.min(1, raw) * 0.35 : 0);
-    const turnB = idleTurn(f + 1, time);
+    const turnA = look ? 0 : idleTurn(f, time) + (f === 0 ? Math.min(1, raw) * 0.35 : 0);
+    const turnB = look ? 0 : idleTurn(f + 1, time);
     const turn = lerp(turnA, turnB, e);
     const childScale = Math.pow(link.scale, 1 - e);
     const parentScale = childScale / link.scale;
@@ -679,7 +669,12 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
     const envelope = smoothstep(0, 0.16, cycleT) * Math.exp(-cycleT * 3.2);
     const arrayLevel = f === 1 ? smoothstep(0.5, 0.9, e) : f === 2 ? lerp(1, 0.3, e) : 0;
     glow.uAccess.value.set(world.rowZ(row), cycleT, cycle % 251, envelope * arrayLevel);
-    world.ribbonLevel.w = f === 0 ? lerp(1.5, 1, e) : 1;
+    // the same read, seen on the macro before the camera is among the cells: it comes up as the die
+    // arrives and hands over to the cell array as the lid opens
+    const onMacro = f === 0 ? smoothstep(0.75, 1, e) : f === 1 ? 1 - smoothstep(0.22, 0.5, e) : 0;
+    // (with no grade pass after it the line would stand out more than it does on the other levels)
+    const calm = resolved.mode === 'bare' ? 0.6 : 1;
+    world.macroAccess.set(chain[1].anchor[2] + world.rowZ(row) * chain[1].scale, cycleT, cycle % 251, TUNING.macroAccess * onMacro * calm);
     world.underglow.value = f === 0 ? smoothstep(0.55, 1, e) * TUNING.underglow : f === 1 ? TUNING.underglow * (1 - smoothstep(0, 0.4, e)) : 0;
     // the lit island of the cell array: everything while it sits in the macro, a wide pool in its own
     // scene, a small one under the metal stack
@@ -727,7 +722,8 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
     grade.uTime.value = time;
     grade.uScrim.value.set(pose.scrim[0], 1 - pose.scrim[1], pose.scrim[2], pose.scrim[3] * (1 + short));
     grade.uScrimStrength.value = opts.clean ? 0 : pose.scrim[4];
-    back.center.set(0.5 + pose.ox, 0.5 - oy);
+    // the glow far behind the subject goes the way the camera does, as anything distant would
+    back.center.set(0.5 + pose.ox + parallaxX * POINTER.backdrop[0], 0.5 - oy - parallaxY * POINTER.backdrop[1]);
     subjectAt[0] = 0.5 + pose.ox;
     subjectAt[1] = 0.5 + oy;
     back.level.value = pose.glow;
@@ -823,6 +819,12 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
     pointer(x: number, y: number) {
       pointerX = Math.max(-1, Math.min(1, x));
       pointerY = Math.max(-1, Math.min(1, y));
+      pointerOver = true;
+    },
+    pointerGone() {
+      pointerX = 0;
+      pointerY = 0;
+      pointerOver = false;
     },
     textLayout(layout: TextLayout | null) {
       lastLayout = layout;
@@ -833,8 +835,8 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
       const size = renderer.getDrawingBufferSize(new THREE.Vector2());
       return {
         tier,
-        level,
-        mode: `${resolved.mode}${resolved.samples ? ` msaa${resolved.samples}` : ''}${resolved.fxaa ? ' fxaa' : ''}${forced ? ' (pinned)' : ''}`,
+        level: level - LEVEL_ZERO,
+        mode: `${resolved.mode}${resolved.scene > resolved.pr ? ` x${(resolved.scene / resolved.pr).toFixed(2)}` : ''}${resolved.samples ? ` msaa${resolved.samples}` : ''}${resolved.fxaa ? ' fxaa' : ''}${forced ? ' (pinned)' : ''}`,
         pixelRatio: resolved.pr,
         samples: resolved.samples,
         width: size.x,
@@ -843,6 +845,7 @@ async function build(renderer: THREE.WebGLRenderer, opts: RendererOptions): Prom
         software,
         frameMs,
         subject: [subjectAt[0], subjectAt[1]],
+        tilt: [THREE.MathUtils.radToDeg(tilt[0]), THREE.MathUtils.radToDeg(tilt[1])],
       };
     },
     tier,

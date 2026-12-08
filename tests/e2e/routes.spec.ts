@@ -70,8 +70,9 @@ for (const { lang, page, url } of routes) {
 
 for (const lang of ['ja', 'en'] as Lang[]) {
   test.describe(`${lang} navigation`, () => {
-    test('shows four links on desktop, a working menu button on mobile', async ({ page: pw }, testInfo) => {
+    test('keeps the four links behind a menu button at every width', async ({ page: pw }) => {
       await pw.goto(PATHS[lang].home);
+      await expect(pw).toHaveTitle('SRAM Design Engineer | Ryo Takamatsu');
       const links = pw.locator('nav a.nav-link');
       await expect(links).toHaveCount(4);
       expect(await links.evaluateAll((els) => els.map((e) => e.getAttribute('href')))).toEqual([
@@ -82,17 +83,33 @@ for (const lang of ['ja', 'en'] as Lang[]) {
       ]);
 
       const menuButton = pw.locator('nav label.menu-btn');
-      if (testInfo.project.name === 'desktop') {
-        for (let i = 0; i < 4; i++) await expect(links.nth(i)).toBeVisible();
-        await expect(menuButton).toBeHidden();
-      } else {
-        await expect(menuButton).toBeVisible();
-        for (let i = 0; i < 4; i++) await expect(links.nth(i)).toBeHidden();
-        await menuButton.click();
-        for (let i = 0; i < 4; i++) await expect(links.nth(i)).toBeVisible();
-        await menuButton.click();
-        for (let i = 0; i < 4; i++) await expect(links.nth(i)).toBeHidden();
-      }
+      const langLinks = pw.locator('nav a.lang-link');
+      await expect(menuButton).toBeVisible();
+      for (let i = 0; i < 4; i++) await expect(links.nth(i)).toBeHidden();
+      await expect(langLinks.first()).toBeHidden();
+
+      await menuButton.click();
+      for (let i = 0; i < 4; i++) await expect(links.nth(i)).toBeVisible();
+      await expect(langLinks).toHaveCount(2);
+      await expect(langLinks.nth(1)).toBeVisible();
+      const box = await pw.locator('nav .links').boundingBox();
+      const width = pw.viewportSize()?.width ?? 0;
+      expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
+
+      await menuButton.click();
+      for (let i = 0; i < 4; i++) await expect(links.nth(i)).toBeHidden();
+
+      await menuButton.click();
+      await pw.keyboard.press('Escape');
+      await expect(links.first()).toBeHidden();
+
+      await menuButton.click();
+      await pw.mouse.click(20, (pw.viewportSize()?.height ?? 600) - 20);
+      await expect(links.first()).toBeHidden();
+
+      await menuButton.click();
+      await links.nth(3).click();
+      await expect(links.first()).toBeHidden();
     });
   });
 }

@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import { Builder, setInstanceBox, unitBox, unitBoxVisible } from './builder';
 import { patchStudio, type StudioUniforms } from './env';
-import { dustMaterial, patchGlow, ribbonMaterial, type GlowUniforms } from './glow';
+import { accessMaterial, dustMaterial, patchGlow, type GlowUniforms } from './glow';
 import * as L from './layout';
-import { brushedTexture, cellFloorTexture, chipTextures, patternTexture, waferTextures } from './textures';
+import { brushedTexture, cellFloorTexture, chipTextures, regionTexture, waferTextures, type TileKind } from './textures';
 
 /** Geometry and material budget, fixed when the renderer is created. */
 export interface Detail {
@@ -14,6 +14,8 @@ export interface Detail {
   bump: boolean;
   waferTexture: number;
   chipTexture: number;
+  /** Size of the tiled patterns on the parts of the memory macros. */
+  patternTexture: number;
   anisotropy: number;
   array: L.ArraySize;
   /** Contacts drawn per cell: 7 (all) down to 1. */
@@ -39,7 +41,7 @@ export interface World {
   dust: THREE.Points;
   bokeh: THREE.Points | null;
   bokehLevel: { value: number };
-  /** Lid over the cell array on the hero macro: 1 closed, 0 gone. */
+  /** Lid over the open array of the large macro (its cells' top and what crosses it): 1 closed, 0 gone. */
   setLid(opacity: number): void;
   /** Studio light on the cell array, relative to its own scene (it dims under the metal stack). */
   setArrayLight(level: number): void;
@@ -52,7 +54,8 @@ export interface World {
   rows: number;
   arrayExtent: { w: number; d: number; scaleInMacro: number };
   dustUniforms: { uTravel: { value: number }; uLevel: { value: number }; uViewHeight: { value: number } };
-  ribbonLevel: THREE.Vector4;
+  /** The read shown on the large macro: x the selected row's z on the die, y the cycle 0..1, z a seed, w brightness. */
+  macroAccess: THREE.Vector4;
   underglow: { value: number };
   dispose(): void;
 }
@@ -149,9 +152,8 @@ export function buildWorld(detail: Detail, glow: GlowUniforms, pixelRatio: { val
 
   // ------------------------------------------------------------------ die
   const chip = new THREE.Group();
-  let lidMaterial!: THREE.MeshStandardMaterial;
-  let lid!: THREE.Mesh;
-  const ribbon = keep(ribbonMaterial(glow));
+  const lids: { mesh: THREE.Mesh; material: THREE.MeshStandardMaterial; env: number; roughness: number; coat: number }[] = [];
+  const macroAccess = new THREE.Vector4(0, 0, 0, 0);
   const underglowLevel = { value: 1 };
   const underglow = keep(
     new THREE.ShaderMaterial({
@@ -184,12 +186,6 @@ export function buildWorld(detail: Detail, glow: GlowUniforms, pixelRatio: { val
     const tex = chipTextures(detail.chipTexture, detail.anisotropy);
     keep(tex.albedo);
     keep(tex.routes);
-    const patterns = {
-      sram: keep(patternTexture('sram', detail.anisotropy)),
-      logic: keep(patternTexture('logic', detail.anisotropy)),
-      analog: keep(patternTexture('analog', detail.anisotropy)),
-      cap: keep(patternTexture('cap', detail.anisotropy)),
-    };
 
     // substrate
     const E = L.CHIP_HALF;
@@ -201,12 +197,14 @@ export function buildWorld(detail: Detail, glow: GlowUniforms, pixelRatio: { val
       map: tex.albedo,
       emissiveMap: tex.routes,
       emissive: glow.uGlow.value,
-      emissiveIntensity: 0.55,
+      emissiveIntensity: 0.24,
       metalness: 0.75,
-      roughness: 0.42,
-      clearcoat: 1,
-      clearcoatRoughness: 0.12,
-      envMapIntensity: 1,
+      roughness: 0.5,
+      // the bare die shows in wide strips between the macros: a soft coat keeps the key light from
+      // lying on them as a streak
+      clearcoat: 0.5,
+      clearcoatRoughness: 0.34,
+      envMapIntensity: 0.9,
     });
     // the box maps z0 to v = 1; the canvas wants canvas y = world z, which flipY already gives
     chip.add(mesh(subTop.build(), subTopMaterial));
@@ -219,120 +217,216 @@ export function buildWorld(detail: Detail, glow: GlowUniforms, pixelRatio: { val
       clearcoatRoughness: 0.2,
       envMapIntensity: 1.1,
     });
-    chip.add(mesh(sub.build(), bodyMaterial));
 
-    // blocks: walls and chamfers in one mesh, tops per kind
-    const walls = new Builder();
-    const tops: Record<L.BlockKind, Builder> = {
-      sram: new Builder(),
-      logic: new Builder(),
-      analog: new Builder(),
-      cap: new Builder(),
+    // Memory macros: low plateaus whose parts differ in pattern, pitch and the direction of their
+    // metal, hardly in height. Every part is a face of its own kind's material.
+    const H = L.macroTop(L.arrayExtent(detail.array).scaleInMacro);
+    const look: Record<L.RegionKind, { tile: TileKind; color: number; rough: number; coat: number; lift: number }> = {
+      array: { tile: 'array', color: 0x606c80, rough: 0.74, coat: 0.3, lift: 0 },
+      edge: { tile: 'array', color: 0x3a4150, rough: 0.9, coat: 0.4, lift: 0 },
+      tracking: { tile: 'array', color: 0x727277, rough: 0.74, coat: 0.3, lift: 0 },
+      strap: { tile: 'strap', color: 0x6e7685, rough: 0.67, coat: 0.3, lift: 0.0012 },
+      decoder: { tile: 'decoder', color: 0x424a58, rough: 0.95, coat: 0.35, lift: 0.0045 },
+      wldriver: { tile: 'wldriver', color: 0x4b5362, rough: 0.93, coat: 0.35, lift: 0.003 },
+      shift: { tile: 'shift', color: 0x393f4b, rough: 0.95, coat: 0.3, lift: 0.001 },
+      mux: { tile: 'mux', color: 0x464e62, rough: 0.9, coat: 0.35, lift: 0.002 },
+      sense: { tile: 'sense', color: 0x535c6d, rough: 0.8, coat: 0.4, lift: 0.0035 },
+      write: { tile: 'write', color: 0x424a57, rough: 0.93, coat: 0.35, lift: 0.002 },
+      io: { tile: 'io', color: 0x4a5260, rough: 0.9, coat: 0.35, lift: 0.003 },
+      control: { tile: 'control', color: 0x3c424e, rough: 0.95, coat: 0.3, lift: 0.005 },
+      pins: { tile: 'pins', color: 0x585e6a, rough: 0.67, coat: 0.2, lift: 0.0015 },
     };
-    for (const b of L.BLOCKS) {
-      walls.box(b.x0, b.x1, 0, b.h, b.z0, b.z1, {
-        chamfer: b.kind === 'cap' ? 0.004 : 0.007,
-        top: tops[b.kind],
-        uvUnit: b.kind === 'sram' ? 0.22 : 0.3,
-        footShade: 0.3,
-      });
-    }
-    chip.add(mesh(walls.build(), bodyMaterial));
-    const topLook: Record<L.BlockKind, { color: number; rough: number; coat: number }> = {
-      sram: { color: 0x6f7c93, rough: 0.5, coat: 1 },
-      logic: { color: 0x596273, rough: 0.7, coat: 0.7 },
-      analog: { color: 0x4a515f, rough: 0.6, coat: 1 },
-      cap: { color: 0xaab2c2, rough: 0.5, coat: 0.3 },
+    const kinds = Object.keys(look) as L.RegionKind[];
+    const tiles = new Map<TileKind, THREE.CanvasTexture>();
+    const tile = (kind: TileKind) => {
+      let t = tiles.get(kind);
+      if (!t) {
+        t = keep(regionTexture(kind, detail.anisotropy, detail.patternTexture));
+        tiles.set(kind, t);
+      }
+      return t;
     };
-    const topMaterial = (kind: L.BlockKind, extra: PhysicalParams = {}) =>
+    // the sides of the plateaus: matt, or every chamfer facing the key light is a white line
+    const wallMaterial = pbr({ color: 0x23272f, vertexColors: true, metalness: 0.9, roughness: 0.62, envMapIntensity: 0.9 });
+    const topMaterial = (kind: L.RegionKind, extra: PhysicalParams = {}) =>
       pbr({
-        color: topLook[kind].color,
-        map: patterns[kind],
-        roughnessMap: patterns[kind],
+        color: look[kind].color,
+        map: tile(look[kind].tile),
+        roughnessMap: tile(look[kind].tile),
         metalness: 0.95,
-        roughness: topLook[kind].rough,
-        clearcoat: topLook[kind].coat,
-        // a soft coat: a sharper one turns the key light into a pin of glare on every block
-        clearcoatRoughness: 0.22,
-        envMapIntensity: 1.15,
+        roughness: look[kind].rough,
+        clearcoat: look[kind].coat,
+        // rough under a thin soft coat: anything smoother turns the key light into a patch of glare
+        // on whichever array faces it
+        clearcoatRoughness: 0.36,
+        envMapIntensity: 1,
         ...extra,
       });
-    for (const kind of Object.keys(tops) as L.BlockKind[]) {
+
+    const walls = new Builder();
+    const none = new Builder(); // takes the tops that `box` would add: the tops are laid part by part
+    const frame = new Builder();
+    const tops = Object.fromEntries(kinds.map((k) => [k, new Builder()])) as Record<L.RegionKind, Builder>;
+    const lidTops = { array: new Builder(), strap: new Builder() };
+    const grid = new Builder();
+    const lidGrid = new Builder();
+    /** A face seen from above, textured from (ax, az) with one repeat every (ux, uz); canvas top is toward -z. */
+    const face = (to: Builder, r: L.Rect, y: number, ax: number, az: number, ux: number, uz: number, shade = 1) => {
+      const u = (x: number) => (x - ax) / ux;
+      const v = (z: number) => 1 - (z - az) / uz;
+      to.quad(
+        [r.x0, y, r.z1],
+        [r.x1, y, r.z1],
+        [r.x1, y, r.z0],
+        [r.x0, y, r.z0],
+        [
+          [u(r.x0), v(r.z1)],
+          [u(r.x1), v(r.z1)],
+          [u(r.x1), v(r.z0)],
+          [u(r.x0), v(r.z0)],
+        ],
+        [shade, shade, shade, shade],
+      );
+    };
+    const pit = L.CELL_REGION;
+    const within = (r: L.Rect, o: L.Rect) => r.x0 >= o.x0 - 1e-9 && r.x1 <= o.x1 + 1e-9 && r.z0 >= o.z0 - 1e-9 && r.z1 <= o.z1 + 1e-9;
+    const gridTop = [H + 0.0085, H + 0.0065]; // straps along z lie over those along x
+    for (const m of L.MACROS) {
+      const hero = m === L.HERO_MACRO;
+      const o = m.outline;
+      const chamfer = 0.004;
+      walls.box(o.x0, o.x1, 0, H, o.z0, o.z1, { chamfer, top: none, footShade: 0.3 });
+      // the bare margin around the parts
+      const g = L.PERIPHERY.guard;
+      const foot = L.PERIPHERY.foot;
+      for (const r of [
+        { x0: o.x0 + chamfer, x1: o.x1 - chamfer, z0: o.z0 + chamfer, z1: o.z0 + g },
+        { x0: o.x0 + chamfer, x1: o.x1 - chamfer, z0: o.z1 - foot, z1: o.z1 - chamfer },
+        { x0: o.x0 + chamfer, x1: o.x0 + g, z0: o.z0 + g, z1: o.z1 - foot },
+        { x0: o.x1 - g, x1: o.x1 - chamfer, z0: o.z0 + g, z1: o.z1 - foot },
+      ]) {
+        face(frame, r, H, 0, 0, 1, 1, 0.75);
+      }
+      const cols = m.spec.mux * L.COL_PITCH;
+      for (const r of m.regions) {
+        const k = look[r.kind];
+        const cells = m.cells[r.bank ?? 0];
+        // what one repeat of the tile covers, and where it starts: pitch-matched to the cells
+        let ax = cells.x0;
+        let az = cells.z0;
+        let ux = 2 * L.COL_PITCH;
+        let uz = 2 * L.ROW_PITCH;
+        if (r.kind === 'strap') {
+          az = r.z0;
+          uz = r.z1 - r.z0;
+        } else if (r.kind === 'decoder' || r.kind === 'wldriver') {
+          // one repeat across; a driver's metal runs toward its own array
+          const mirrored = r.kind === 'wldriver' && (r.x0 + r.x1) / 2 < (m.spine.x0 + m.spine.x1) / 2 && m.spec.butterfly;
+          ax = mirrored ? r.x1 : r.x0;
+          ux = mirrored ? -(r.x1 - r.x0) : r.x1 - r.x0;
+        } else if (r.kind === 'control') {
+          ax = r.x0;
+          az = r.z0;
+          ux = 0.07;
+          uz = 0.07;
+        } else if (r.kind !== 'array' && r.kind !== 'edge' && r.kind !== 'tracking') {
+          // the column strip and the pins: one repeat to each sense amplifier, one down the band
+          if (r.bank === undefined) ax = r.x0;
+          ux = cols;
+          az = r.z0;
+          uz = r.z1 - r.z0;
+        }
+        const y = H + k.lift;
+        const opens = hero && within(r, pit);
+        if (opens) {
+          // over the cells the camera dives into: these faces are the lid, and fade
+          face(lidTops[r.kind === 'strap' ? 'strap' : 'array'], r, y, ax, az, ux, uz);
+          continue;
+        }
+        if (k.lift > 0) walls.box(r.x0, r.x1, H, y, r.z0, r.z1, { top: none });
+        face(tops[r.kind], r, y, ax, az, ux, uz);
+      }
+      // upper-metal power grid, sparse enough to read what lies under it
+      const w = m.grid.width / 2;
+      const span = { x0: o.x0 + g, x1: o.x1 - g, z0: m.banks[0].z0, z1: m.regions[m.regions.length - 1].z0 };
+      const bar = (r: L.Rect, top: number) => {
+        // the stretch over the open cells belongs to the lid
+        const cuts = hero ? (r.x1 - r.x0 > r.z1 - r.z0 ? [pit.x0, pit.x1] : [pit.z0, pit.z1]) : [];
+        const alongX = r.x1 - r.x0 > r.z1 - r.z0;
+        const from = alongX ? r.x0 : r.z0;
+        const to = alongX ? r.x1 : r.z1;
+        const stops = [from, ...cuts.filter((c) => c > from && c < to), to];
+        for (let i = 1; i < stops.length; i++) {
+          const piece = alongX ? { ...r, x0: stops[i - 1], x1: stops[i] } : { ...r, z0: stops[i - 1], z1: stops[i] };
+          const mid = { x0: (piece.x0 + piece.x1) / 2, x1: (piece.x0 + piece.x1) / 2, z0: (piece.z0 + piece.z1) / 2, z1: (piece.z0 + piece.z1) / 2 };
+          (hero && within(mid, pit) ? lidGrid : grid).box(piece.x0, piece.x1, H, top, piece.z0, piece.z1, { footShade: 0.6 });
+        }
+      };
+      for (const x of m.grid.xs) bar({ x0: x - w, x1: x + w, z0: span.z0, z1: span.z1 }, gridTop[0]);
+      for (const z of m.grid.zs) bar({ x0: span.x0, x1: span.x1, z0: z - w, z1: z + w }, gridTop[1]);
+    }
+    // the open array's pit: its floor and the four sides the surrounding parts turn to it
+    const floorY = 0.0012;
+    const dark = [0.35, 0.35, 0.35, 0.35];
+    walls.quad([pit.x0, floorY, pit.z1], [pit.x1, floorY, pit.z1], [pit.x1, floorY, pit.z0], [pit.x0, floorY, pit.z0], undefined, [0.2, 0.2, 0.2, 0.2]);
+    walls.quad([pit.x0, floorY, pit.z0], [pit.x1, floorY, pit.z0], [pit.x1, H, pit.z0], [pit.x0, H, pit.z0], undefined, dark);
+    walls.quad([pit.x1, floorY, pit.z1], [pit.x0, floorY, pit.z1], [pit.x0, H, pit.z1], [pit.x1, H, pit.z1], undefined, dark);
+    walls.quad([pit.x0, floorY, pit.z1], [pit.x0, floorY, pit.z0], [pit.x0, H, pit.z0], [pit.x0, H, pit.z1], undefined, dark);
+    walls.quad([pit.x1, floorY, pit.z0], [pit.x1, floorY, pit.z1], [pit.x1, H, pit.z1], [pit.x1, H, pit.z0], undefined, dark);
+    chip.add(mesh(walls.build(), wallMaterial));
+    chip.add(mesh(sub.build(), bodyMaterial));
+    chip.add(mesh(frame.build(), bodyMaterial));
+    for (const kind of kinds) {
       if (tops[kind].vertexCount > 0) chip.add(mesh(tops[kind].build(), topMaterial(kind)));
     }
+    const gridLook: PhysicalParams = { color: 0x666e7c, vertexColors: true, metalness: 1, roughness: 0.7, envMapIntensity: 0.85 };
+    chip.add(mesh(grid.build(), pbr(gridLook)));
 
-    // lid over the cell array: a shallow cap on the hero macro, the only part that ever fades
-    const hb = L.HERO_BLOCK;
-    const lidWalls = new Builder();
-    // tall enough to cover the array standing on the macro (slab 0.06 + features 0.22, in array units)
-    const lidHeight = 0.285 * L.arrayExtent(detail.array).scaleInMacro + 0.003;
-    lidWalls.box(hb.x0, hb.x1, hb.h, hb.h + lidHeight, hb.z0, hb.z1, { chamfer: 0.007, uvUnit: 0.22 });
-    lidMaterial = topMaterial('sram', { transparent: true });
-    lid = mesh(lidWalls.build(), lidMaterial);
-    lid.renderOrder = 4;
-    chip.add(lid);
+    // the lid over the open array: its cells, strap rows and the power straps crossing it are the
+    // only parts that ever fade
+    const lidMesh = (b: Builder, material: THREE.MeshStandardMaterial, order: number) => {
+      const m = mesh(b.build(), material);
+      m.renderOrder = order;
+      chip.add(m);
+      lids.push({ mesh: m, material, env: material.envMapIntensity, roughness: material.roughness, coat: material instanceof THREE.MeshPhysicalMaterial ? material.clearcoat : 0 });
+    };
+    lidMesh(lidTops.array, topMaterial('array', { transparent: true }), 4);
+    lidMesh(lidTops.strap, topMaterial('strap', { transparent: true }), 4.1);
+    lidMesh(lidGrid, pbr({ ...gridLook, transparent: true }), 4.2);
 
-    // pad ring
+    // pad ring: flat bond pads, no bumps
     const pads = new Builder();
-    for (let k = -7; k <= 7; k++) {
-      const t = k * 0.105;
-      const w = 0.03;
-      const d = 0.022;
-      const r = 0.812;
-      pads.box(t - w, t + w, 0, 0.008, -r - d, -r + d, { chamfer: 0.003 });
-      pads.box(t - w, t + w, 0, 0.008, r - d, r + d, { chamfer: 0.003 });
-      pads.box(-r - d, -r + d, 0, 0.008, t - w, t + w, { chamfer: 0.003 });
-      pads.box(r - d, r + d, 0, 0.008, t - w, t + w, { chamfer: 0.003 });
+    const P = L.PADS;
+    for (let k = -(P.count - 1) / 2; k <= (P.count - 1) / 2; k++) {
+      const t = k * P.pitch;
+      const w = P.halfLength;
+      const d = P.halfWidth;
+      const r = P.at;
+      pads.box(t - w, t + w, 0, 0.004, -r - d, -r + d, { chamfer: 0.002 });
+      pads.box(t - w, t + w, 0, 0.004, r - d, r + d, { chamfer: 0.002 });
+      pads.box(-r - d, -r + d, 0, 0.004, t - w, t + w, { chamfer: 0.002 });
+      pads.box(r - d, r + d, 0, 0.004, t - w, t + w, { chamfer: 0.002 });
     }
-    const bright = pbr({ color: 0xb9c0cc, metalness: 1, roughness: 0.34, envMapIntensity: 1 });
+    const bright = pbr({ color: 0x7a818d, metalness: 1, roughness: 0.5, envMapIntensity: 0.9 });
     chip.add(mesh(pads.build(), bright));
 
     // fine metal between the pads and the core: a seal ring and corner marks
     const ringBars = new Builder();
     const rr0 = 0.765;
     const rw = 0.004;
-    ringBars.box(-rr0, rr0, 0, 0.006, -rr0 - rw, -rr0 + rw, { chamfer: 0.002 });
-    ringBars.box(-rr0, rr0, 0, 0.006, rr0 - rw, rr0 + rw, { chamfer: 0.002 });
-    ringBars.box(-rr0 - rw, -rr0 + rw, 0, 0.006, -rr0, rr0, { chamfer: 0.002 });
-    ringBars.box(rr0 - rw, rr0 + rw, 0, 0.006, -rr0, rr0, { chamfer: 0.002 });
+    ringBars.box(-rr0, rr0, 0, 0.004, -rr0 - rw, -rr0 + rw, { chamfer: 0.0015 });
+    ringBars.box(-rr0, rr0, 0, 0.004, rr0 - rw, rr0 + rw, { chamfer: 0.0015 });
+    ringBars.box(-rr0 - rw, -rr0 + rw, 0, 0.004, -rr0, rr0, { chamfer: 0.0015 });
+    ringBars.box(rr0 - rw, rr0 + rw, 0, 0.004, -rr0, rr0, { chamfer: 0.0015 });
     for (const cx of [-1, 1]) {
       for (const cz of [-1, 1]) {
         const mx = cx * 0.815;
         const mz = cz * 0.815;
-        ringBars.box(mx - 0.02, mx + 0.02, 0, 0.005, mz - 0.004, mz + 0.004, { chamfer: 0.0015 });
-        ringBars.box(mx - 0.004, mx + 0.004, 0, 0.005, mz - 0.02, mz + 0.02, { chamfer: 0.0015 });
+        ringBars.box(mx - 0.02, mx + 0.02, 0, 0.004, mz - 0.004, mz + 0.004, { chamfer: 0.0015 });
+        ringBars.box(mx - 0.004, mx + 0.004, 0, 0.004, mz - 0.02, mz + 0.02, { chamfer: 0.0015 });
       }
     }
     chip.add(mesh(ringBars.build(), bright));
-
-    // a solder bump on every pad: sixty small mirrors for the studio lights
-    if (detail.physical) {
-      const ball = keep(new THREE.IcosahedronGeometry(0.0125, 2));
-      const bumpMaterial = pbr({ color: 0xdfe4ec, metalness: 1, roughness: 0.14, envMapIntensity: 1.3 });
-      const bumps = new THREE.InstancedMesh(ball, bumpMaterial, 60);
-      bumps.frustumCulled = false;
-      const at = new THREE.Matrix4();
-      let bi = 0;
-      for (let k = -7; k <= 7; k++) {
-        const t = k * 0.105;
-        const r = 0.812;
-        for (const [bx, bz] of [[t, -r], [t, r], [-r, t], [r, t]] as [number, number][]) {
-          bumps.setMatrixAt(bi++, at.makeTranslation(bx, 0.013, bz));
-        }
-      }
-      disposables.push(bumps);
-      chip.add(bumps);
-    }
-
-    // spiral inductor on the clocking block
-    const coil = new THREE.Group();
-    for (let k = 0; k < 3; k++) {
-      const ring = mesh(new THREE.TorusGeometry(L.INDUCTOR.r - k * 0.02, 0.0055, 6, 40), bright);
-      ring.rotation.x = Math.PI / 2;
-      coil.add(ring);
-    }
-    coil.position.set(L.INDUCTOR.x, L.INDUCTOR.y + 0.006, L.INDUCTOR.z);
-    chip.add(coil);
 
     // soft light spilling from under the die, so its outline reads against the dark page
     const under = mesh(new THREE.PlaneGeometry(4.4, 4.4), underglow);
@@ -341,50 +435,29 @@ export function buildWorld(detail: Detail, glow: GlowUniforms, pixelRatio: { val
     under.renderOrder = 2;
     chip.add(under);
 
-    // signal routes: flat glowing ribbons with travelling pulses
-    const rp: number[] = [];
-    const rs: number[] = [];
-    const rr: number[] = [];
-    const ri: number[] = [];
-    const y = 0.0025;
-    const half = 0.0026;
-    const gap = 0.012;
-    L.ROUTES.forEach((route, n) => {
-      for (let lane = 0; lane < route.lanes; lane++) {
-        const o = (lane - (route.lanes - 1) / 2) * gap;
-        const pts = route.points.map(([x, z]) => [x + o, z + (route.flip ? -o : o)] as [number, number]);
-        let total = 0;
-        for (let k = 1; k < pts.length; k++) total += Math.abs(pts[k][0] - pts[k - 1][0]) + Math.abs(pts[k][1] - pts[k - 1][1]);
-        const phase = L.hash(n, lane, 7);
-        let s = 0;
-        for (let k = 1; k < pts.length; k++) {
-          const [ax, az] = pts[k - 1];
-          const [bx, bz] = pts[k];
-          const len = Math.abs(bx - ax) + Math.abs(bz - az);
-          const alongX = Math.abs(bx - ax) > Math.abs(bz - az);
-          const hx = alongX ? 0 : half;
-          const hz = alongX ? half : 0;
-          // extend each piece by the half width so corners close
-          const ex = alongX ? Math.sign(bx - ax) * half : 0;
-          const ez = alongX ? 0 : Math.sign(bz - az) * half;
-          const base = rp.length / 3;
-          rp.push(ax - ex - hx, y, az - ez - hz, ax - ex + hx, y, az - ez + hz, bx + ex + hx, y, bz + ez + hz, bx + ex - hx, y, bz + ez - hz);
-          rs.push(s, s, s + len, s + len);
-          for (let q = 0; q < 4; q++) rr.push(phase, total);
-          ri.push(base, base + 1, base + 2, base, base + 2, base + 3);
-          s += len;
-        }
-      }
-    });
-    const routes = new THREE.BufferGeometry();
-    routes.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
-    routes.setAttribute('aS', new THREE.Float32BufferAttribute(rs, 1));
-    routes.setAttribute('aRoute', new THREE.Float32BufferAttribute(rr, 2));
-    routes.setIndex(ri);
-    ribbon.side = THREE.DoubleSide;
-    const routeMesh = mesh(routes, ribbon);
-    routeMesh.renderOrder = 3;
-    chip.add(routeMesh);
+    // a read on the large macro: one word line out from the spine, bit lines down to the sense amplifiers
+    const hm = L.HERO_MACRO;
+    const senseBand = hm.regions.filter((r) => r.kind === 'sense')[0];
+    const access = keep(
+      accessMaterial(
+        glow,
+        {
+          left: [hm.cells[0].x0, hm.cells[0].x1],
+          right: [hm.cells[1].x0, hm.cells[1].x1],
+          sense: [senseBand.z0, senseBand.z1],
+          colPitch: L.COL_PITCH,
+          rowPitch: L.ROW_PITCH,
+          mux: hm.spec.mux,
+        },
+        macroAccess,
+      ),
+    );
+    const sheet = new Builder();
+    // above every part, below the top of the power straps, which therefore cross over it
+    face(sheet, hm.outline, H + 0.0055, 0, 0, 1, 1);
+    const accessMesh = mesh(sheet.build(), access);
+    accessMesh.renderOrder = 5;
+    chip.add(accessMesh);
   }
 
   // ------------------------------------------------------------------ cell array
@@ -821,24 +894,22 @@ export function buildWorld(detail: Detail, glow: GlowUniforms, pixelRatio: { val
   }
 
   let lastLid = -1;
-  const lidEnv = lidMaterial.envMapIntensity;
-  const lidRoughness = lidMaterial.roughness;
-  const lidCoated = lidMaterial instanceof THREE.MeshPhysicalMaterial && lidMaterial.clearcoat > 0 ? lidMaterial : null;
-  const lidCoat = lidCoated ? lidCoated.clearcoat : 0;
   const setLid = (opacity: number) => {
     const o = Math.min(1, Math.max(0, opacity));
     if (o === lastLid) return;
     lastLid = o;
-    lid.visible = o > 0.002;
-    lidMaterial.opacity = o;
-    // A light mirrored in the lid is many times brighter than white, so it would outlast the fade
-    // as a pale ghost over the array: the lid turns matt and loses its reflections well before it
-    // loses its body.
-    lidMaterial.envMapIntensity = lidEnv * o * o * o;
-    lidMaterial.roughness = 1 - (1 - lidRoughness) * o * o * o;
-    // (never quite zero: a material with and without a clear coat are two shader programs)
-    if (lidCoated) lidCoated.clearcoat = lidCoat * Math.max(0.001, o * o * o);
-    lidMaterial.depthWrite = o > 0.98;
+    for (const lid of lids) {
+      lid.mesh.visible = o > 0.002;
+      lid.material.opacity = o;
+      // A light mirrored in the lid is many times brighter than white, so it would outlast the fade
+      // as a pale ghost over the array: the lid turns matt and loses its reflections well before it
+      // loses its body.
+      lid.material.envMapIntensity = lid.env * o * o * o;
+      lid.material.roughness = 1 - (1 - lid.roughness) * o * o * o;
+      // (never quite zero: a material with and without a clear coat are two shader programs)
+      if (lid.coat > 0) (lid.material as THREE.MeshPhysicalMaterial).clearcoat = lid.coat * Math.max(0.001, o * o * o);
+      lid.material.depthWrite = o > 0.98;
+    }
   };
   setLid(1);
 
@@ -868,7 +939,7 @@ export function buildWorld(detail: Detail, glow: GlowUniforms, pixelRatio: { val
     rows,
     arrayExtent: extent,
     dustUniforms: { uTravel: dustShared.uTravel, uViewHeight: dustShared.uViewHeight, uLevel: dustMat.uniforms.uLevel },
-    ribbonLevel: ribbon.uniforms.uLevel.value as THREE.Vector4,
+    macroAccess,
     underglow: underglowLevel,
     dispose() {
       for (const d of disposables) d.dispose();

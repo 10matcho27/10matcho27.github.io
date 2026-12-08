@@ -1,4 +1,5 @@
 // Pure line geometry for the background scenes. No DOM, no Three.js.
+import { CHIP_HALF, COL_PITCH, HERO_MACRO, MACROS, PADS } from './layout';
 
 export type Segment = [number, number, number, number, number, number]; // ax,ay,az,bx,by,bz
 export const SEGMENT_COUNT = 1700;
@@ -42,33 +43,52 @@ function rect(s: Segment[], x0: number, y0: number, x1: number, y1: number, z: n
   );
 }
 
+/**
+ * The die as a line drawing, from the same floorplan as the solid one: memory macros on a bare die,
+ * the large one across the front with its two arrays either side of the decoder. x is the die's x,
+ * y is toward the back of the die (the solid die's -z).
+ */
 export function chip(): Segment[] {
   const s: Segment[] = [];
-  const E = 0.86;
+  const E = CHIP_HALF;
   rect(s, -E, -E, E, E, 0);
   rect(s, -E, -E, E, E, -0.12);
   for (const [cx, cy] of [[-E, -E], [E, -E], [E, E], [-E, E]]) s.push([cx, cy, 0, cx, cy, -0.12]);
-  for (let i = -7; i <= 7; i++) {
+  for (let i = -(PADS.count - 1) / 2; i <= (PADS.count - 1) / 2; i++) {
     // pad ring
-    const t = i * 0.11;
-    s.push(
-      [t, E, 0, t, E + 0.07, 0],
-      [t, -E, 0, t, -E - 0.07, 0],
-      [E, t, 0, E + 0.07, t, 0],
-      [-E, t, 0, -E - 0.07, t, 0],
-    );
+    const t = i * PADS.pitch;
+    const a = PADS.at - PADS.halfWidth;
+    const b = PADS.at + PADS.halfWidth;
+    s.push([t, a, 0, t, b, 0], [t, -a, 0, t, -b, 0], [a, t, 0, b, t, 0], [-a, t, 0, -b, t, 0]);
   }
-  rect(s, -0.74, -0.74, -0.08, 0.02, 0); // memory macro A (hatched)
-  for (let y = -0.68; y < 0; y += 0.06) s.push([-0.7, y, 0, -0.12, y, 0]);
-  rect(s, 0.04, -0.14, 0.74, 0.74, 0); // memory macro B (hatched)
-  for (let x = 0.1; x < 0.72; x += 0.06) s.push([x, -0.1, 0, x, 0.7, 0]);
-  rect(s, 0.04, -0.74, 0.74, -0.26, 0); // logic
-  rect(s, 0.12, -0.66, 0.36, -0.34, 0);
-  rect(s, 0.44, -0.66, 0.66, -0.34, 0);
-  rect(s, -0.74, 0.14, -0.08, 0.74, 0); // analog / io
-  rect(s, -0.66, 0.22, -0.44, 0.44, 0);
-  rect(s, -0.36, 0.22, -0.16, 0.66, 0);
-  rect(s, -0.66, 0.52, -0.44, 0.66, 0);
+  for (const m of MACROS) {
+    const hero = m === HERO_MACRO;
+    const o = m.outline;
+    rect(s, o.x0, -o.z1, o.x1, -o.z0, 0);
+    // row decoder and word-line drivers
+    rect(s, m.spine.x0, -m.spine.z1, m.spine.x1, -m.spine.z0, 0);
+    m.cells.forEach((c, bank) => {
+      const b = m.banks[bank];
+      rect(s, b.x0, -b.z1, b.x1, -b.z0, 0);
+      // bit lines down the array, strap rows across it
+      const every = hero ? 2 : 4;
+      for (let col = every; col < m.spec.cols; col += every) {
+        const x = c.x0 + col * COL_PITCH;
+        s.push([x, -c.z0, 0, x, -c.z1, 0]);
+      }
+      for (const r of m.regions) {
+        if (r.bank !== bank) continue;
+        if (r.kind === 'strap') s.push([c.x0, -(r.z0 + r.z1) / 2, 0, c.x1, -(r.z0 + r.z1) / 2, 0]);
+        // the column strip: a line under each band, and a tick for each sense amplifier
+        if (r.kind === 'mux' || r.kind === 'sense' || r.kind === 'write' || r.kind === 'io') s.push([b.x0, -r.z1, 0, b.x1, -r.z1, 0]);
+        if (r.kind === 'sense' && hero) {
+          for (let x = c.x0; x < c.x1 + 1e-9; x += m.spec.mux * COL_PITCH) s.push([x, -r.z0, 0, x, -r.z1, 0]);
+        }
+      }
+    });
+    const control = m.regions.find((r) => r.kind === 'control');
+    if (control) rect(s, control.x0, -control.z1, control.x1, -control.z0, 0);
+  }
   return s;
 }
 

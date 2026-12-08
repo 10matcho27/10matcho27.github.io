@@ -19,6 +19,10 @@ export interface GradeUniforms {
   uClip: { value: THREE.Vector2 };
   /** Anamorphic streak: x strength, y half length in viewport widths. */
   uStreak: { value: THREE.Vector2 };
+  /** Supersampling: x scene pixels per canvas pixel each way (1: none), yz a quarter of a canvas pixel. */
+  uSuper: { value: THREE.Vector3 };
+  /** Ambient occlusion (ultra tier): x strength, yz one texel of the occlusion target. */
+  uOcclusion: { value: THREE.Vector3 };
 }
 
 export function gradeUniforms(): GradeUniforms {
@@ -33,6 +37,8 @@ export function gradeUniforms(): GradeUniforms {
     uLens: { value: new THREE.Vector4(1, 1, 1, 0) },
     uClip: { value: new THREE.Vector2(0.1, 100) },
     uStreak: { value: new THREE.Vector2(0, 0.2) },
+    uSuper: { value: new THREE.Vector3(1, 0, 0) },
+    uOcclusion: { value: new THREE.Vector3(0, 1, 1) },
   };
 }
 
@@ -69,7 +75,14 @@ export class GradePass extends Pass {
   readonly material: THREE.ShaderMaterial;
   private quad: FullScreenQuad;
 
-  constructor(u: GradeUniforms, options: { aberration: number; grain: number; blurTaps: number; streakTaps: number; fxaa?: boolean }) {
+  /**
+   * `resolve` takes a supersampled scene down to the canvas (see `uSuper`); `occlusion` is the
+   * texture of the ultra tier's occlusion pass (ao.ts).
+   */
+  constructor(
+    u: GradeUniforms,
+    options: { aberration: number; grain: number; blurTaps: number; streakTaps: number; fxaa?: boolean; resolve?: boolean; occlusion?: THREE.Texture | null },
+  ) {
     super();
     this.material = new THREE.ShaderMaterial({
       uniforms: {
@@ -88,12 +101,17 @@ export class GradePass extends Pass {
         uTexel: { value: new THREE.Vector2(1, 1) },
         uAberration: { value: options.aberration },
         uGrain: { value: options.grain },
+        uSuper: u.uSuper,
+        uOcclusion: u.uOcclusion,
+        tOcclusion: { value: options.occlusion ?? null },
       },
       defines: {
         ...(options.aberration > 0 ? { ABERRATION: '' } : {}),
-        ...(options.blurTaps > 0 ? { BLUR_TAPS: Math.min(8, options.blurTaps) } : {}),
+        ...(options.blurTaps > 0 ? { BLUR_TAPS: Math.min(16, options.blurTaps) } : {}),
         ...(options.streakTaps > 0 ? { STREAK_TAPS: options.streakTaps } : {}),
         ...(options.fxaa ? { FXAA: '' } : {}),
+        ...(options.resolve ? { RESOLVE: '' } : {}),
+        ...(options.occlusion ? { OCCLUSION: '' } : {}),
       },
       vertexShader: FULLSCREEN_VERTEX,
       fragmentShader: /* glsl */ `
@@ -112,14 +130,64 @@ export class GradePass extends Pass {
         uniform vec4 uLens;
         uniform vec2 uClip;
         uniform vec2 uStreak;
+        // distance from the camera of what a depth value stands for
+        float distanceAt(float depth) {
+          float z = depth * 2.0 - 1.0;
+          return 2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - z * (uClip.y - uClip.x));
+        }
         // blur radius at a pixel, from how far its surface is from the focus distance
         float coc(vec2 uv) {
           float depth = texture2D(tDepth, uv).x;
           if (depth > 0.99999) return 0.0; // nothing there but the backdrop and dust: leave it alone
-          float z = depth * 2.0 - 1.0;
-          float dist = 2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - z * (uClip.y - uClip.x));
-          return uLens.w * smoothstep(0.0, uLens.z, abs(dist - uLens.x) - uLens.y);
+          return uLens.w * smoothstep(0.0, uLens.z, abs(distanceAt(depth) - uLens.x) - uLens.y);
         }
+        #ifdef RESOLVE
+          // A supersampled scene: four taps a quarter of a canvas pixel out cover the pixel. Each
+          // counts by its own brightness, as the eye will see it after tone mapping, so one glint
+          // does not swallow the three samples next to it and edges come out even.
+          uniform vec3 uSuper;
+          void gather(vec2 uv, inout vec3 sum, inout float total) {
+            vec3 c = texture2D(tDiffuse, uv).rgb;
+            float w = 1.0 / (1.0 + max(c.r, max(c.g, c.b)));
+            sum += c * w;
+            total += w;
+          }
+          vec3 pixel(vec2 uv) {
+            if (uSuper.x <= 1.0) return texture2D(tDiffuse, uv).rgb;
+            vec3 sum = vec3(0.0);
+            float total = 0.0;
+            gather(uv + uSuper.yz, sum, total);
+            gather(uv - uSuper.yz, sum, total);
+            gather(uv + vec2(uSuper.y, -uSuper.z), sum, total);
+            gather(uv + vec2(-uSuper.y, uSuper.z), sum, total);
+            return sum / total;
+          }
+        #else
+          #define pixel(uv) texture2D(tDiffuse, uv).rgb
+        #endif
+        #ifdef OCCLUSION
+          // The occlusion pass leaves a 4 x 4 pattern of noise: average the sixteen texels around
+          // the pixel (four taps on their corners), trusting those at this pixel's own distance, so
+          // nothing bleeds over an edge.
+          uniform sampler2D tOcclusion;
+          uniform vec3 uOcclusion;
+          float occlusion(vec2 uv) {
+            float depth = texture2D(tDepth, uv).x;
+            if (depth > 0.99999 || uOcclusion.x <= 0.0) return 1.0;
+            float dist = distanceAt(depth);
+            vec2 corner = floor(uv / uOcclusion.yz + 0.5) * uOcclusion.yz;
+            float sum = 0.0;
+            float total = 0.0;
+            for (int i = 0; i < 4; i++) {
+              vec2 o = vec2(i < 2 ? -1.0 : 1.0, i == 0 || i == 2 ? -1.0 : 1.0);
+              vec2 s = texture2D(tOcclusion, corner + o * uOcclusion.yz).rg;
+              float w = max(1.0 - abs(s.g - dist) / (0.03 * dist), 0.001);
+              sum += s.r * w;
+              total += w;
+            }
+            return mix(1.0, sum / total, uOcclusion.x);
+          }
+        #endif
         #ifdef FXAA
           // Edge smoothing for targets without multisampling (FXAA, after T. Lottes). The image is
           // still HDR here, so it is compressed for the comparison and the blend and expanded again.
@@ -157,9 +225,9 @@ export class GradePass extends Pass {
           #elif defined(ABERRATION)
             vec2 c = uv - 0.5;
             vec2 off = c * dot(c, c) * uAberration;
-            return vec3(texture2D(tDiffuse, uv - off).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv + off).b);
+            return vec3(pixel(uv - off).r, pixel(uv).g, pixel(uv + off).b);
           #else
-            return texture2D(tDiffuse, uv).rgb;
+            return pixel(uv);
           #endif
         }
         void main() {
@@ -186,6 +254,9 @@ export class GradePass extends Pass {
               }
               col /= total;
             }
+          #endif
+          #ifdef OCCLUSION
+            col *= occlusion(vUv);
           #endif
           #ifdef STREAK_TAPS
             // anamorphic streak: only what is brighter than white bleeds sideways

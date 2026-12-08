@@ -82,7 +82,7 @@ export const ja: Copy = {
     'mx4-halo': 'Logitech MX Master 4 を Ubuntu で設定するツール',
   },
   meta: {
-    home: { title: 'Ryo Takamatsu', description: 'SRAM 回路設計エンジニア Ryo Takamatsu の論文、経歴、個人開発' },
+    home: { title: 'SRAM Design Engineer | Ryo Takamatsu', description: 'SRAM 回路設計エンジニア Ryo Takamatsu の論文、経歴、個人開発' },
     publications: { title: '論文 | Ryo Takamatsu', description: 'IEEE 論文 5本（筆頭 3本）の一覧' },
     experience: { title: '経歴 | Ryo Takamatsu', description: '職歴、学歴、受賞、スキル' },
     projects: { title: '個人開発 | Ryo Takamatsu', description: 'ShuGo、Shiba Biyori、netbloom、MX4-Halo' },

@@ -83,7 +83,7 @@ export const en: Copy = {
     'mx4-halo': 'Configuration tool for the Logitech MX Master 4 on Ubuntu',
   },
   meta: {
-    home: { title: 'Ryo Takamatsu', description: 'Publications, experience and personal projects of Ryo Takamatsu, SRAM circuit design engineer' },
+    home: { title: 'SRAM Design Engineer | Ryo Takamatsu', description: 'Publications, experience and personal projects of Ryo Takamatsu, SRAM circuit design engineer' },
     publications: { title: 'Publications | Ryo Takamatsu', description: '5 IEEE papers, 3 as first author' },
     experience: { title: 'Experience | Ryo Takamatsu', description: 'Employment, education, awards, skills' },
     projects: { title: 'Personal projects | Ryo Takamatsu', description: 'ShuGo, Shiba Biyori, netbloom, MX4-Halo' },

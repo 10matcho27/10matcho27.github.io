@@ -1,6 +1,6 @@
 // Composition: where the camera stands in each scene, for landscape and for portrait, and how the
 // four subjects nest inside one another so a scroll reads as one continuous zoom. Pure numbers.
-import { CHIP_HALF, CHIP_THICKNESS, DIE_PITCH, DIE_SIZE, HERO_BLOCK, HERO_DIE, STACK_ON_ARRAY, WAFER_TOP } from './layout';
+import { ARRAY_RISE, CELL_REGION, CHIP_HALF, CHIP_THICKNESS, DIE_PITCH, DIE_SIZE, HERO_DIE, STACK_ON_ARRAY, WAFER_TOP, macroTop } from './layout';
 
 export interface Pose {
   /** Camera azimuth around the subject (0 = in front, +z), radians. */
@@ -38,30 +38,36 @@ export interface Pose {
   rim: number;
   /** Back light raking the subject's surface: the wafer's diffraction streak. Nothing is lit in the air. */
   grating: number;
+  /**
+   * How far the pointer turns the camera around the subject, radians: to either side, upward and
+   * downward. Each scene has its own room: the wafer may not rise into the name above it, and the
+   * cell floor shows its edge when turned far.
+   */
+  tilt: [number, number, number];
 }
 
 /** 16:10 and wider: the subject shares the frame with the text block beside or above it. */
 export const WIDE: Pose[] = [
   // wafer: a broad disc rising from the bottom edge, name above it
-  { az: 0.0, el: 0.25, dist: 2.25, lookY: 0, ox: 0, oy: 0.41, fogNear: 2.5, fogFar: 9, exposure: 1.0, sway: 0.05, scrim: [0.5, 0.52, 0.36, 0.22, 0.35], glow: 0, envTurn: 0, envSwing: 0.3, envLevel: 1.15, tight: 0.35, lens: [0.4, 1.3, 0.008], rim: 0, grating: 1 },
+  { az: 0.0, el: 0.25, dist: 2.25, lookY: 0, ox: 0, oy: 0.41, fogNear: 2.5, fogFar: 9, exposure: 1.0, sway: 0.05, scrim: [0.5, 0.52, 0.36, 0.22, 0.35], glow: 0, envTurn: 0, envSwing: 0.3, envLevel: 1.15, tight: 0.35, lens: [0.4, 1.3, 0.008], rim: 0, grating: 1, tilt: [0.2, 0.035, 0.09] },
   // die: three-quarter view on the right, text on the left
-  { az: -0.62, el: 0.66, dist: 4.7, lookY: 0.02, ox: 0.255, oy: 0.085, fogNear: 0.9, fogFar: 4.2, exposure: 1.0, sway: 0.07, scrim: [0.345, 0.515, 0.27, 0.14, 0.7], glow: 0.4, envTurn: 0.6, envSwing: 0.2, envLevel: 1, tight: 0, lens: [1.1, 2.2, 0.012], rim: 0.25, grating: 0 },
+  { az: -0.62, el: 0.66, dist: 4.7, lookY: 0.02, ox: 0.255, oy: 0.085, fogNear: 0.9, fogFar: 4.2, exposure: 1.0, sway: 0.07, scrim: [0.345, 0.515, 0.27, 0.14, 0.7], glow: 0.4, envTurn: 0.6, envSwing: 0.2, envLevel: 1, tight: 0, lens: [1.1, 2.2, 0.012], rim: 0.25, grating: 0, tilt: [0.19, 0.085, 0.085] },
   // cell array: a floor running to the horizon under the numbers
-  { az: 0.2, el: 0.3, dist: 2.4, lookY: 0, ox: 0, oy: 0.3, fogNear: -1.5, fogFar: 2.3, exposure: 1.0, sway: 0.04, scrim: [0.5, 0.515, 0.33, 0.135, 0.85], glow: 0.25, envTurn: 0.35, envSwing: 0.15, envLevel: 0.55, tight: 0.25, lens: [0.55, 1.6, 0.013], rim: 0, grating: 0 },
+  { az: 0.2, el: 0.3, dist: 2.4, lookY: 0, ox: 0, oy: 0.3, fogNear: -1.5, fogFar: 2.3, exposure: 1.0, sway: 0.04, scrim: [0.5, 0.515, 0.33, 0.135, 0.85], glow: 0.25, envTurn: 0.35, envSwing: 0.15, envLevel: 0.55, tight: 0.25, lens: [0.55, 1.6, 0.013], rim: 0, grating: 0, tilt: [0.13, 0.045, 0.08] },
   // metal stack: low side view in the upper right, beside the heading and above the publication row
-  { az: 0.72, el: 0.24, dist: 6.0, lookY: 0.5, ox: 0.28, oy: -0.2, fogNear: -0.4, fogFar: 3.4, exposure: 1.0, sway: 0.1, scrim: [0.5, 0.72, 0.53, 0.24, 0.75], glow: 0.4, envTurn: 0.5, envSwing: 0.25, envLevel: 1.15, tight: 0, lens: [1.0, 1.6, 0.009], rim: 0, grating: 0 },
+  { az: 0.72, el: 0.24, dist: 6.0, lookY: 0.5, ox: 0.28, oy: -0.2, fogNear: -0.4, fogFar: 3.4, exposure: 1.0, sway: 0.1, scrim: [0.5, 0.72, 0.53, 0.24, 0.75], glow: 0.4, envTurn: 0.5, envSwing: 0.25, envLevel: 1.15, tight: 0, lens: [1.0, 1.6, 0.009], rim: 0, grating: 0, tilt: [0.19, 0.08, 0.085] },
 ];
 
 /** Portrait phones: text is centred, the subject owns the lower part of the screen. */
 export const NARROW: Pose[] = [
   // wafer: an arc across the bottom of the screen
-  { az: 0.0, el: 0.4, dist: 4.7, lookY: 0, ox: 0, oy: 0.375, fogNear: 2.5, fogFar: 12, exposure: 1.0, sway: 0.05, scrim: [0.5, 0.5, 0.5, 0.2, 0.4], glow: 0, envTurn: 0, envSwing: 0.3, envLevel: 1.15, tight: 0.45, lens: [0.8, 2.2, 0.007], rim: 0, grating: 1 },
+  { az: 0.0, el: 0.4, dist: 4.7, lookY: 0, ox: 0, oy: 0.375, fogNear: 2.5, fogFar: 12, exposure: 1.0, sway: 0.05, scrim: [0.5, 0.5, 0.5, 0.2, 0.4], glow: 0, envTurn: 0, envSwing: 0.3, envLevel: 1.15, tight: 0.45, lens: [0.8, 2.2, 0.007], rim: 0, grating: 1, tilt: [0.2, 0.035, 0.09] },
   // die: floats above the text, like a product shot over its caption
-  { az: -0.58, el: 0.78, dist: 9.6, lookY: 0.02, ox: 0.0, oy: -0.285, fogNear: 1.2, fogFar: 5, exposure: 1.0, sway: 0.06, scrim: [0.5, 0.515, 0.5, 0.14, 0.7], glow: 0.4, envTurn: 0.6, envSwing: 0.2, envLevel: 1, tight: -0.3, lens: [1.4, 2.6, 0.011], rim: 0.3, grating: 0 },
+  { az: -0.58, el: 0.78, dist: 9.6, lookY: 0.02, ox: 0.0, oy: -0.285, fogNear: 1.2, fogFar: 5, exposure: 1.0, sway: 0.06, scrim: [0.5, 0.515, 0.5, 0.14, 0.7], glow: 0.4, envTurn: 0.6, envSwing: 0.2, envLevel: 1, tight: -0.3, lens: [1.4, 2.6, 0.011], rim: 0.3, grating: 0, tilt: [0.19, 0.085, 0.085] },
   // cell array: the floor again, close enough to read the cells
-  { az: 0.16, el: 0.3, dist: 3.3, lookY: 0, ox: 0, oy: 0.31, fogNear: -1.6, fogFar: 3.0, exposure: 1.0, sway: 0.04, scrim: [0.5, 0.5, 0.5, 0.19, 0.85], glow: 0.25, envTurn: 0.35, envSwing: 0.15, envLevel: 0.55, tight: 0.55, lens: [0.7, 2.0, 0.011], rim: 0.1, grating: 0 },
+  { az: 0.16, el: 0.3, dist: 3.3, lookY: 0, ox: 0, oy: 0.31, fogNear: -1.6, fogFar: 3.0, exposure: 1.0, sway: 0.04, scrim: [0.5, 0.5, 0.5, 0.19, 0.85], glow: 0.25, envTurn: 0.35, envSwing: 0.15, envLevel: 0.55, tight: 0.55, lens: [0.7, 2.0, 0.011], rim: 0.1, grating: 0, tilt: [0.13, 0.045, 0.08] },
   // metal stack: above the heading and the publication row, which take the lower part of the screen
-  { az: 0.7, el: 0.3, dist: 10.4, lookY: 0.5, ox: 0.0, oy: -0.2, fogNear: -0.4, fogFar: 4.5, exposure: 1.0, sway: 0.09, scrim: [0.5, 0.72, 0.5, 0.27, 0.75], glow: 0.4, envTurn: 0.5, envSwing: 0.25, envLevel: 1.3, tight: -0.25, lens: [1.3, 2.2, 0.008], rim: 0, grating: 0 },
+  { az: 0.7, el: 0.3, dist: 10.4, lookY: 0.5, ox: 0.0, oy: -0.2, fogNear: -0.4, fogFar: 4.5, exposure: 1.0, sway: 0.09, scrim: [0.5, 0.72, 0.5, 0.27, 0.75], glow: 0.4, envTurn: 0.5, envSwing: 0.25, envLevel: 1.3, tight: -0.25, lens: [1.3, 2.2, 0.008], rim: 0, grating: 0, tilt: [0.19, 0.08, 0.085] },
 ];
 
 export const WIDE_FOV = 30;
@@ -110,12 +116,50 @@ export function mixPose(a: Pose, b: Pose, t: number, out: Pose): Pose {
   out.rim = lerp(a.rim, b.rim, t);
   out.grating = lerp(a.grating, b.grating, t);
   for (let i = 0; i < 3; i++) out.lens[i] = lerp(a.lens[i], b.lens[i], t);
+  for (let i = 0; i < 3; i++) out.tilt[i] = lerp(a.tilt[i], b.tilt[i], t);
   for (let i = 0; i < 5; i++) out.scrim[i] = lerp(a.scrim[i], b.scrim[i], t);
   return out;
 }
 
 export function blankPose(): Pose {
-  return { az: 0, el: 0, dist: 1, lookY: 0, ox: 0, oy: 0, fogNear: 0, fogFar: 1, exposure: 1, sway: 0, scrim: [0.5, 0.5, 1, 1, 0], glow: 0, envTurn: 0, envSwing: 0, envLevel: 1, tight: 0, lens: [1, 1, 0], rim: 0, grating: 0 };
+  return { az: 0, el: 0, dist: 1, lookY: 0, ox: 0, oy: 0, fogNear: 0, fogFar: 1, exposure: 1, sway: 0, scrim: [0.5, 0.5, 1, 1, 0], glow: 0, envTurn: 0, envSwing: 0, envLevel: 1, tight: 0, lens: [1, 1, 0], rim: 0, grating: 0, tilt: [0, 0, 0] };
+}
+
+/** The pointer's turn before the larger ranges above: 0.07 rad to either side, 0.035 up and down. */
+export const TILT_BEFORE = { az: 0.07, el: 0.035 };
+
+/**
+ * The pointer turns the camera around the subject by each scene's own range (`Pose.tilt`), on a
+ * spring: quick to follow, a little overshoot, a soft return when the pointer leaves the window.
+ */
+export const POINTER = {
+  follow: [9, 0.68], // the spring's natural frequency (rad/s) and damping while the pointer is over the page
+  release: [4.2, 1], // and once it has left
+  backdrop: [0.03, 0.02], // the glow behind the subject shifts this far with it (viewport fractions); the subject itself stays put
+};
+
+/** A damped spring: the camera's follow of the pointer. */
+export interface Spring {
+  x: number;
+  v: number;
+}
+
+/**
+ * Moves a spring toward `target` over `dt` seconds. `omega` is its natural frequency (rad/s) and
+ * `zeta` its damping: below 1 it overshoots a little and settles. Stepped finely, so a long frame
+ * does not blow it up; at rest it stops exactly, so nothing trembles when the pointer does.
+ */
+export function stepSpring(s: Spring, target: number, omega: number, zeta: number, dt: number): void {
+  const steps = Math.max(1, Math.ceil(dt / 0.006));
+  const h = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    s.v += (omega * omega * (target - s.x) - 2 * zeta * omega * s.v) * h;
+    s.x += s.v * h;
+  }
+  if (Math.abs(target - s.x) < 2e-4 && Math.abs(s.v) < 2e-3) {
+    s.x = target;
+    s.v = 0;
+  }
 }
 
 /** Up to this viewport width the text is centred and the narrow poses are used (the CSS breakpoint). */
@@ -209,10 +253,12 @@ export function links(arrayScaleInMacro: number): Link[] {
       dropFrom: 0.42,
     },
     {
+      // the cell array stands inside the large macro, in place of its left array's cells, its top
+      // just under the macro's surface
       anchor: [
-        (HERO_BLOCK.x0 + HERO_BLOCK.x1) / 2,
-        HERO_BLOCK.h + 0.06 * arrayScaleInMacro + 0.0006,
-        (HERO_BLOCK.z0 + HERO_BLOCK.z1) / 2,
+        (CELL_REGION.x0 + CELL_REGION.x1) / 2,
+        macroTop(arrayScaleInMacro) - ARRAY_RISE.features * arrayScaleInMacro - 0.0005,
+        (CELL_REGION.z0 + CELL_REGION.z1) / 2,
       ],
       scale: arrayScaleInMacro,
       drop: 7,

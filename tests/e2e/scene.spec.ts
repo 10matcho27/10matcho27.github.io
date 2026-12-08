@@ -52,8 +52,8 @@ async function expectAnimated(page: Page): Promise<void> {
 }
 
 // The canvas fades in once the renderer has drawn its first frame; `is-live` marks that moment.
-async function waitForFirstFrame(page: Page): Promise<void> {
-  await expect(page.locator('.scroll-story')).toHaveClass(/\bis-live\b/, { timeout: 15000 });
+async function waitForFirstFrame(page: Page, timeout = 15_000): Promise<void> {
+  await expect(page.locator('.scroll-story')).toHaveClass(/\bis-live\b/, { timeout });
 }
 
 async function expectStillMode(page: Page): Promise<void> {
@@ -107,7 +107,7 @@ async function expectAllCopyVisible(page: Page): Promise<void> {
 }
 
 // Loads the page, checks the first scene is really lit, then visits every scene.
-async function drawsScene(page: Page, path: string, serialCompile = false): Promise<void> {
+async function drawsScene(page: Page, path: string, serialCompile = false, firstFrame = 15_000, frames = 4): Promise<void> {
   const errors = collectErrors(page);
   if (serialCompile) {
     // browsers without this extension compile shaders on the main thread
@@ -119,7 +119,7 @@ async function drawsScene(page: Page, path: string, serialCompile = false): Prom
     });
   }
   await page.goto(path);
-  await waitForFirstFrame(page);
+  await waitForFirstFrame(page, firstFrame);
   await page.waitForTimeout(1200); // the 0.9 s fade-in
 
   // Hide everything but the canvas, then compare against the same shot with the canvas hidden too.
@@ -130,8 +130,11 @@ async function drawsScene(page: Page, path: string, serialCompile = false): Prom
   if (!size) throw new Error('no viewport');
   const clip = { x: 0, y: 0, width: size.width, height: size.height };
   const lit = (await page.screenshot({ clip })).toString('base64');
-  await page.addStyleTag({ content: '#scene-canvas { visibility: hidden !important; }' });
+  const hidden = await page.addStyleTag({ content: '#scene-canvas { visibility: hidden !important; }' });
   const dark = (await page.screenshot({ clip })).toString('base64');
+  // Show it again: frames of a hidden canvas are never presented, so nothing holds the page back
+  // from queueing them, and on software GL the browser is then busy with them long after this test.
+  await hidden.evaluate((el) => (el as Element).remove());
 
   expect(await litRatio(page, dark)).toBeLessThan(0.001);
   // the wafer alone fills the lower part of the first screen
@@ -142,16 +145,16 @@ async function drawsScene(page: Page, path: string, serialCompile = false): Prom
     await scrollToScene(page, n);
     // a few frames, however long each one takes
     await page.evaluate(
-      () =>
+      (count) =>
         new Promise<void>((resolve) => {
-          let left = 4;
+          let left = count;
           const tick = () => (--left > 0 ? requestAnimationFrame(tick) : resolve());
           requestAnimationFrame(tick);
         }),
+      frames,
     );
   }
-  // the canvas is hidden by the style above, so ask the page instead
-  await expect(page.locator('.scroll-story')).not.toHaveClass(/\bis-still\b/);
+  await expectAnimated(page);
   expect(errors).toEqual([]);
 }
 
@@ -170,6 +173,17 @@ test.describe('scroll scene', () => {
       await drawsScene(page, path, serialCompile);
     });
   }
+
+  test('draws the 3D scene on the ultra tier without console errors', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'desktop check');
+    test.setTimeout(180_000); // supersampling and full post-processing on software GL: seconds a frame
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await drawsScene(page, '/?quality=ultra&debug=1', false, 60_000, 2);
+    // twice the screen's pixels each way, brought down to the canvas, which stays at the screen's own
+    const readout = page.locator('[data-scene-debug]');
+    await expect(readout).toHaveText(/tier ultra\s+level -2 full x2\.00 msaa4 \(pinned\)/);
+    await expect(readout).toHaveText(/pixel ratio 1\.00 of 1\.00\s+canvas 1280x800/);
+  });
 
   test('scene text follows the scroll position', async ({ page }) => {
     await page.goto('/');
@@ -456,7 +470,7 @@ test.describe('scroll scene', () => {
     await page.goto('/?debug=1');
     await expectAnimated(page);
     const readout = page.locator('[data-scene-debug]');
-    await expect(readout).toHaveText(/tier (high|medium|low)\s+level \d+ (full|plain|bare)/);
+    await expect(readout).toHaveText(/tier (ultra|high|medium|low)\s+level -?\d+ (full|plain|bare)/);
     await expect(readout).toHaveText(/pixel ratio \d\.\d\d of \d\.\d\d\s+canvas \d+x\d+/);
     await expect(readout).toHaveText(/frame (measuring|[\d.]+ ms)/);
     await expect(readout).toHaveText(/gl \S+/);
@@ -467,6 +481,43 @@ test.describe('scroll scene', () => {
     await expectLite(page);
     await expect(readout).toHaveText(/scene: lite \(asked for with \?quality=lite\)/);
     await expect(readout).toHaveText(/frames (wide|tall)\s+showing \d+(\+\d+)? of \d+\s+loaded \d+/);
+  });
+
+  test('the pointer turns the camera further than it used to, and it comes back to rest', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'a pointer that hovers');
+    // degrees the camera has been turned around the subject: sideways, and up
+    const tilt = async (): Promise<[number, number]> => {
+      const text = (await page.locator('[data-scene-debug]').textContent()) ?? '';
+      const found = /tilt (-?[\d.]+), (-?[\d.]+) deg/.exec(text);
+      return found ? [Number(found[1]), Number(found[2])] : [NaN, NaN];
+    };
+    const before = { side: 4.01, up: 2.01 }; // the old range: 0.07 and 0.035 rad
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForFirstFrame(page);
+    await scrollToScene(page, 1);
+    await expect.poll(async () => (await tilt())[0]).toBe(0);
+    expect((await tilt())[1]).toBe(0);
+
+    // far right, near the bottom: the camera goes round to the right and down
+    await page.mouse.move(1275, 795);
+    await expect.poll(async () => (await tilt())[0], { timeout: 10_000 }).toBeGreaterThan(before.side * 2);
+    await expect.poll(async () => (await tilt())[1], { timeout: 10_000 }).toBeLessThan(-before.up * 2);
+    // far left, near the top: the other way
+    await page.mouse.move(5, 5);
+    await expect.poll(async () => (await tilt())[0], { timeout: 10_000 }).toBeLessThan(-before.side * 2);
+    await expect.poll(async () => (await tilt())[1], { timeout: 10_000 }).toBeGreaterThan(before.up * 2);
+    // and no further than three times the old range
+    const [side, up] = await tilt();
+    expect(Math.abs(side)).toBeLessThan(before.side * 3.2);
+    expect(Math.abs(up)).toBeLessThan(before.up * 3.2);
+    // the subject turns in place: it does not slide toward the text beside it
+    await expect(page.locator('[data-scene-debug]')).toHaveText(/subject at 0\.7550, 0\.5850/);
+
+    // the pointer leaves the window: back to rest, exactly
+    await page.evaluate(() => document.documentElement.dispatchEvent(new MouseEvent('mouseleave')));
+    await expect.poll(async () => (await tilt())[0], { timeout: 10_000 }).toBe(0);
+    await expect.poll(async () => (await tilt())[1], { timeout: 10_000 }).toBe(0);
   });
 
   test('starts no coarser than one drawing pixel per CSS pixel', async ({ page }) => {
@@ -517,6 +568,36 @@ test.describe('scroll scene', () => {
     await expectLite(page);
     await expect(page.locator('.scroll-story')).not.toHaveClass(/\bis-live\b/);
     expect(renderer.length).toBe(1);
+  });
+
+  test('leaves the ultra tier\'s levels when frames run long, and does not go back up @perf', async ({ page }) => {
+    // This machine draws with software GL: told that it has a strong GPU, the page starts on the
+    // ultra tier, and nothing but the measured frame time can bring it down.
+    await page.setViewportSize({ width: 900, height: 520 });
+    await page.addInitScript(() => {
+      const seen: string[] = [];
+      (window as unknown as { sceneLevels: string[] }).sceneLevels = seen;
+      new MutationObserver(() => {
+        const text = document.querySelector('[data-scene-debug]')?.textContent ?? '';
+        const level = /tier (\w+)\s+level (-?\d+)/.exec(text);
+        const now = level ? `${level[1]} ${level[2]}` : /scene: lite/.test(text) ? 'lite' : '';
+        if (now && seen[seen.length - 1] !== now) seen.push(now);
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
+    const seen = () => page.evaluate(() => (window as unknown as { sceneLevels: string[] }).sceneLevels);
+    const gpu = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0, D3D11)';
+    await page.goto(`/?debug=1&gpu=${encodeURIComponent(gpu)}`);
+    await waitForFirstFrame(page, 60_000);
+    await expect.poll(async () => (await seen())[0], { timeout: 10_000 }).toBe('ultra -2');
+    // out of the supersampled levels, into the high tier's (or on to the lite scene, at this pace)
+    const left = (list: string[]) => list.some((entry) => entry === 'lite' || Number(entry.split(' ')[1]) >= 0);
+    await expect.poll(async () => left(await seen()), { timeout: 60_000 }).toBe(true);
+    await page.waitForTimeout(3000);
+    const list = await seen();
+    const levels = list.filter((entry) => entry !== 'lite').map((entry) => Number(entry.split(' ')[1]));
+    for (let i = 1; i < levels.length; i++) expect(levels[i], list.join(', ')).toBeGreaterThan(levels[i - 1]);
+    for (const entry of list) expect(entry).toMatch(/^(ultra -?\d+|lite)$/);
+    expect(list.indexOf('lite') === -1 || list.indexOf('lite') === list.length - 1, list.join(', ')).toBe(true);
   });
 
   test('keeps up a frame rate while scrolling at 390px @perf', async ({ page }) => {

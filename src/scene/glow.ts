@@ -1,5 +1,6 @@
 // Emissive activity layered onto the PBR materials (and two small custom materials): the probe line
-// on the wafer, word-line and bit-line activity in the cell array, pulses along wires and routes.
+// on the wafer, a read on the memory macro, word-line and bit-line activity in the cell array, pulses
+// along the wires of the metal stack.
 import * as THREE from 'three';
 import { CELL_D, CELL_W } from './layout';
 
@@ -189,42 +190,78 @@ export function patchGlow(material: THREE.Material, mode: GlowMode, u: GlowUnifo
   material.userData.glowGain = uGain;
 }
 
-/** Flat additive ribbons with travelling pulses: the signal routes on the die. */
-export function ribbonMaterial(u: GlowUniforms): THREE.ShaderMaterial {
+/** What the read on the large macro needs to know of its floorplan (die units). */
+export interface AccessPlan {
+  /** Cells of the left and of the right array: x0, x1 each. */
+  left: [number, number];
+  right: [number, number];
+  /** Sense amplifiers: z0, z1. */
+  sense: [number, number];
+  colPitch: number;
+  rowPitch: number;
+  /** Columns to one sense amplifier. */
+  mux: number;
+}
+
+/**
+ * One read on the large macro, drawn flat over it: the selected word line rises from the drivers
+ * at the spine outward across both arrays, the bit lines the column mux selects (the same one of
+ * every group) develop down to the sense amplifiers, which fire. `level` is x: the selected row's
+ * z, y: the cycle 0..1, z: a seed, w: brightness.
+ */
+export function accessMaterial(u: GlowUniforms, plan: AccessPlan, level: THREE.Vector4): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-      uTime: u.uTime,
       uGlow: u.uGlow,
-      uLevel: { value: new THREE.Vector4(0.14, 1.8, 0.5, 1) }, // base, pulse, speed, master
+      uRow: { value: level },
+      uBanks: { value: new THREE.Vector4(plan.left[0], plan.left[1], plan.right[0], plan.right[1]) },
+      uPlan: { value: new THREE.Vector4(plan.colPitch, plan.rowPitch, plan.mux, 0) },
+      uSense: { value: new THREE.Vector2(plan.sense[0], plan.sense[1]) },
     },
     vertexShader: /* glsl */ `
-      attribute float aS;
-      attribute vec2 aRoute; // x: phase 0..1, y: path length
-      varying float vS;
-      varying vec2 vRoute;
+      varying vec2 vP;
       #include <fog_pars_vertex>
       void main() {
-        vS = aS;
-        vRoute = aRoute;
+        vP = position.xz;
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uGlow;
-      uniform vec4 uLevel;
-      uniform float uTime;
-      varying float vS;
-      varying vec2 vRoute;
+      uniform vec4 uRow;
+      uniform vec4 uBanks;
+      uniform vec4 uPlan;
+      uniform vec2 uSense;
+      varying vec2 vP;
       #include <fog_pars_fragment>
       void main() {
-        float period = vRoute.y + 1.6;
-        float head = mod(uTime * uLevel.z + vRoute.x * period, period);
-        float behind = head - vS;
-        float trail = behind > 0.0 ? exp(-behind * 7.0) : exp(behind * 60.0);
-        vec3 c = uGlow * (uLevel.x + trail * uLevel.y) + vec3(trail * trail * uLevel.y * 0.35);
-        gl_FragColor = vec4(c * uLevel.w, 1.0);
+        float t = uRow.y;
+        float inL = step(uBanks.x, vP.x) * step(vP.x, uBanks.y);
+        float inR = step(uBanks.z, vP.x) * step(vP.x, uBanks.w);
+        float inside = inL + inR;
+        float width = uBanks.y - uBanks.x;
+        // along the word line, from the drivers
+        float d = inL * (uBanks.y - vP.x) + inR * (vP.x - uBanks.z);
+        float reach = smoothstep(0.02, 0.24, t) * width * 1.02;
+        float row = 1.0 - smoothstep(0.2 * uPlan.y, 0.42 * uPlan.y, abs(vP.y - uRow.x));
+        float wl = row * inside * step(d, reach);
+        // across the columns, from each array's own first one
+        float xc = inL * (vP.x - uBanks.x) + inR * (vP.x - uBanks.z);
+        float col = floor(xc / uPlan.x);
+        float pick = floor(fract(sin(uRow.z * 12.9898) * 43758.5453) * uPlan.z);
+        float chosen = 1.0 - step(0.5, abs(mod(col, uPlan.z) - pick));
+        float line = 1.0 - smoothstep(0.1, 0.2, abs(xc / uPlan.x - col - 0.5));
+        float head = mix(uRow.x, uSense.x, smoothstep(0.2, 0.5, t));
+        float bl = chosen * line * inside * step(uRow.x, vP.y) * step(vP.y, head);
+        // one amplifier under each group of columns
+        float unit = uPlan.x * uPlan.z;
+        float mid = abs(fract(xc / unit) - 0.5);
+        float sa = inside * step(uSense.x, vP.y) * step(vP.y, uSense.y) * (1.0 - smoothstep(0.2, 0.36, mid)) * smoothstep(0.46, 0.54, t);
+        float envelope = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.62, 0.95, t));
+        float g = (wl + bl * 0.3 + sa * 0.22) * envelope * uRow.w;
+        gl_FragColor = vec4(uGlow * g + vec3(g * g * 0.2), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
@@ -233,9 +270,6 @@ export function ribbonMaterial(u: GlowUniforms): THREE.ShaderMaterial {
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     fog: true,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
   });
 }
 

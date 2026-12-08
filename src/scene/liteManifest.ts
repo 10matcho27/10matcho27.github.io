@@ -10,7 +10,7 @@ export interface LiteSet {
 }
 
 export const LITE: { version: string; wide: LiteSet; tall: LiteSet } = {
-  version: '835266b0',
+  version: 'dfeeecb9',
   wide: {
     width: 1280,
     height: 800,

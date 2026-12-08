@@ -308,6 +308,7 @@ export async function initScrollStory(root: HTMLElement): Promise<void> {
           `frame ${s.frameMs ? s.frameMs.toFixed(1) + ' ms' : 'measuring'}`,
           `gl ${s.gpu || 'unknown'}${s.software ? ' (software)' : ''}`,
           `subject at ${s.subject[0].toFixed(4)}, ${s.subject[1].toFixed(4)}`,
+          `tilt ${s.tilt[0].toFixed(1)}, ${s.tilt[1].toFixed(1)} deg`,
         ].join('\n'),
       );
     }
@@ -335,6 +336,10 @@ export async function initScrollStory(root: HTMLElement): Promise<void> {
         },
         { passive: true },
       );
+      // the pointer out of the window (or the window out of use): the camera comes back to rest
+      const gone = () => live?.pointerGone();
+      listen(document.documentElement, 'mouseleave', gone);
+      listen(window, 'blur', gone);
     }
 
     if ('IntersectionObserver' in window) {
@@ -409,11 +414,11 @@ export async function initScrollStory(root: HTMLElement): Promise<void> {
   }
 
   // ---------------------------------------------------------------- start
-  // `?quality=high|medium|low` pins a tier of the live scene, for comparing them by eye;
+  // `?quality=ultra|high|medium|low` pins a tier of the live scene, for comparing them by eye;
   // `?quality=lite` asks for the lite scene.
   const params = new URLSearchParams(window.location.search);
   const asked = params.get('quality');
-  const tier = asked === 'high' || asked === 'medium' || asked === 'low' ? asked : null;
+  const tier = asked === 'ultra' || asked === 'high' || asked === 'medium' || asked === 'low' ? asked : null;
   if (asked === 'lite') {
     toLite('asked for with ?quality=lite');
     return;
@@ -442,6 +447,10 @@ export async function initScrollStory(root: HTMLElement): Promise<void> {
       accent,
       quality,
       level,
+      // `&look=az,el,distance,x,z` puts the camera where asked, to look a subject over
+      look: debug && params.has('look') ? (params.get('look') ?? '').split(',').map(Number) : undefined,
+      // and `&gpu=NAME` chooses the tier as if the machine had reported that GL renderer
+      gpu: debug && params.has('gpu') ? (params.get('gpu') ?? undefined) : undefined,
       // and `&clean=1` leaves out the text shade and the grain: how the lite scene's frames are taken
       clean: debug !== null && params.get('clean') === '1',
       // deferred: the renderer is inside its own frame when it reports this
