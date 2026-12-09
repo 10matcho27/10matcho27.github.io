@@ -1,11 +1,14 @@
 ---
 // The fixed background of a detail page: the home scene that leads to the page, at rest. It stays
 // where it is while the page scrolls over it. Phones get the frame taken in a tall window.
+// The home summary uses it too, below the first screen: there it is fetched with low priority so it
+// does not hold up the opening scene.
 interface Props {
   scene: 'wafer' | 'die' | 'stack';
+  priority?: 'high' | 'low';
 }
 
-const { scene } = Astro.props;
+const { scene, priority = 'high' } = Astro.props;
 const src = (shape: 'wide' | 'tall', small = false) => `/backdrop/${scene}-${shape}${small ? '-s' : ''}.webp`;
 ---
 
@@ -26,7 +29,7 @@ const src = (shape: 'wide' | 'tall', small = false) => `/backdrop/${scene}-${sha
       height="1500"
       alt=""
       decoding="async"
-      fetchpriority="high"
+      fetchpriority={priority}
     />
   </picture>
 </div>

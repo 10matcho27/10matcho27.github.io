@@ -1,4 +1,5 @@
 ---
+import PageBackdrop from './PageBackdrop.astro';
 import { getCopy, pagePath } from '../i18n';
 import type { Lang } from '../i18n';
 import { projects } from '../data/projects';
@@ -16,6 +17,8 @@ const experienceRows = [...jobs, ...education];
 ---
 
 <section class="detail" id="summary">
+  <!-- the scene that leads here (the stack of the last scene), seen only through this section -->
+  <PageBackdrop scene="stack" priority="low" />
   <div class="wrap">
     <div data-summary="experience">
       <div class="hd">

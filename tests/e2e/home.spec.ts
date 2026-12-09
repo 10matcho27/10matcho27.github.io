@@ -779,3 +779,44 @@ for (const lang of ['ja', 'en'] as Lang[]) {
     });
   });
 }
+
+// Below the story, the experience and projects summary has the scene that leads to it (the stack of
+// the last scene) fixed behind it, at rest, as the detail pages have.
+for (const url of ['/', '/en/']) {
+  test.describe(`background of the summary on ${url}`, () => {
+    test('shows the stack scene, only through the summary, and stays in place while the page scrolls', async ({ page }) => {
+      await page.goto(url);
+      const summary = page.locator('#summary');
+      const bg = summary.locator('.page-bg');
+      await expect(bg).toHaveCount(1);
+      await expect(bg).toHaveAttribute('data-backdrop', 'stack');
+      await expect(bg).toHaveAttribute('aria-hidden', 'true');
+      await expect(bg.locator('img')).toHaveAttribute('alt', '');
+      // below the first screen: it must not hold up the opening scene
+      await expect(bg.locator('img')).toHaveAttribute('fetchpriority', 'low');
+      // the picture is fixed to the window; the summary is the window it is seen through, so it never
+      // covers the 3D story above
+      expect(await summary.evaluate((el) => getComputedStyle(el).clipPath)).not.toBe('none');
+      expect(await bg.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none');
+
+      const view = page.viewportSize()!;
+      const covers = async () => {
+        const box = await bg.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.x).toBe(0);
+        expect(box!.y).toBe(0);
+        expect(box!.width).toBeGreaterThanOrEqual(view.width - 1);
+        expect(box!.height).toBeGreaterThanOrEqual(view.height - 1);
+      };
+      await summary.scrollIntoViewIfNeeded();
+      await covers();
+      await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+      await covers();
+
+      const img = bg.locator('img');
+      await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+      const src = await img.evaluate((el: HTMLImageElement) => el.currentSrc);
+      expect(src).toContain(`/backdrop/stack-${view.width / view.height <= 3 / 4 ? 'tall' : 'wide'}`);
+    });
+  });
+}
