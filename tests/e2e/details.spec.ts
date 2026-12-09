@@ -339,3 +339,50 @@ for (const lang of ['ja', 'en'] as Lang[]) {
     });
   }
 }
+
+const BACKDROPS: { path: string; scene: string }[] = [
+  { path: '/publications/', scene: 'stack' },
+  { path: '/experience/', scene: 'die' },
+  { path: '/projects/', scene: 'wafer' },
+  { path: '/en/publications/', scene: 'stack' },
+  { path: '/en/experience/', scene: 'die' },
+  { path: '/en/projects/', scene: 'wafer' },
+];
+
+for (const { path, scene } of BACKDROPS) {
+  test.describe(`background of ${path}`, () => {
+    test('stays in place over the whole window while the page scrolls', async ({ page }) => {
+      await page.goto(path);
+      const bg = page.locator('.page-bg');
+      await expect(bg).toHaveCount(1);
+      await expect(bg).toHaveAttribute('data-backdrop', scene);
+      await expect(bg).toHaveAttribute('aria-hidden', 'true');
+      await expect(bg.locator('img')).toHaveAttribute('alt', '');
+
+      const view = page.viewportSize()!;
+      const covers = async () => {
+        const box = await bg.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.x).toBe(0);
+        expect(box!.y).toBe(0);
+        expect(box!.width).toBeGreaterThanOrEqual(view.width - 1);
+        expect(box!.height).toBeGreaterThanOrEqual(view.height - 1);
+      };
+      await covers();
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+      await covers();
+      // it never catches the pointer: links over it still work
+      expect(await bg.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none');
+    });
+
+    test('shows the picture taken in a window of the same shape', async ({ page }) => {
+      await page.goto(path);
+      const img = page.locator('.page-bg img');
+      await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+      const src = await img.evaluate((el: HTMLImageElement) => el.currentSrc);
+      const view = page.viewportSize()!;
+      expect(src).toContain(`/backdrop/${scene}-${view.width / view.height <= 3 / 4 ? 'tall' : 'wide'}`);
+    });
+  });
+}

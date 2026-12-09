@@ -1,0 +1,32 @@
+---
+// The fixed background of a detail page: the home scene that leads to the page, at rest. It stays
+// where it is while the page scrolls over it. Phones get the frame taken in a tall window.
+interface Props {
+  scene: 'wafer' | 'die' | 'stack';
+}
+
+const { scene } = Astro.props;
+const src = (shape: 'wide' | 'tall', small = false) => `/backdrop/${scene}-${shape}${small ? '-s' : ''}.webp`;
+---
+
+<div class="page-bg" data-backdrop={scene} aria-hidden="true">
+  <picture>
+    <source
+      media="(max-aspect-ratio: 3/4)"
+      srcset={`${src('tall', true)} 780w, ${src('tall')} 1170w`}
+      sizes="100vw"
+      width="1170"
+      height="2532"
+    />
+    <img
+      src={src('wide')}
+      srcset={`${src('wide', true)} 1440w, ${src('wide')} 2400w`}
+      sizes="100vw"
+      width="2400"
+      height="1500"
+      alt=""
+      decoding="async"
+      fetchpriority="high"
+    />
+  </picture>
+</div>
